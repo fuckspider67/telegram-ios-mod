@@ -66,6 +66,11 @@ jobs:
             echo "Applying $(basename "$patch")"
             git apply --verbose "$patch"
           done
+          # Upstream's self-signed test profiles expired on 2026-10-30. The IPA is signed again when it is
+          # sideloaded, so only the date check in the build tool is switched off.
+          PLISTTOOL=build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py
+          sed -i '' 's/if expire and expire < datetime.datetime.now():/if False:/' "$PLISTTOOL"
+          grep -n -B1 -A1 'if False:' "$PLISTTOOL"
           sed -i '' -E "s/(\"bazel\": \"[0-9.]+:)[0-9a-f]+/\1$BAZEL_SHA_X86_64/" versions.json
           grep '"bazel"' versions.json
           # App extensions are left out: each one needs its own App ID when sideloading.
