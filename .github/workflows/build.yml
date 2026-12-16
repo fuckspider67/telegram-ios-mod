@@ -1,0 +1,124 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: false
+
+env:
+  # Official Telegram-iOS commit that the patches in patches/ are written against.
+  UPSTREAM_COMMIT: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+  SOURCE_DIR: /Users/Shared/telegram-ios
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check secrets
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then
+            echo "::error::Set the TELEGRAM_API_ID and TELEGRAM_API_HASH repository secrets first."
+            exit 1
+          fi
+
+      - name: Select Xcode and free disk space
+        run: |
+          KEEP=$(cd /Applications/Xcode_27.1.app && pwd -P)
+          sudo xcode-select -s "$KEEP/Contents/Developer"
+          for app in /Applications/Xcode*.app; do
+            [ -L "$app" ] && continue
+            [ "$(cd "$app" && pwd -P)" != "$KEEP" ] && sudo rm -rf "$app"
+          done
+          xcodebuild -version
+          df -h /
+
+      - name: Fetch Telegram source
+        run: |
+          sudo mkdir -p "$SOURCE_DIR"
+          sudo chown "$USER" "$SOURCE_DIR"
+          cd "$SOURCE_DIR"
+          git init -q
+          git remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
+          git fetch -q --depth 1 origin "$UPSTREAM_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Apply patches
+        run: |
+          cd "$SOURCE_DIR"
+          shopt -s nullglob
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply --verbose "$patch"
+          done
+          # App extensions are left out: each one needs its own App ID when sideloading.
+          echo 'build --//Telegram:disableExtensions' >> .bazelrc
+
+      - name: Restore build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/bazel-cache
+          key: bazel-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bazel-
+
+      - name: Build
+        timeout-minutes: 320
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          cd "$SOURCE_DIR"
+          python3 - <<'PY'
+          import json, os
+          with open("build-system/appstore-configuration.json") as f:
+              config = json.load(f)
+          config.update({
+              "api_id": os.environ["API_ID"].strip(),
+              "api_hash": os.environ["API_HASH"].strip(),
+              "is_appstore_build": "false",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+          })
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "configuration.json"), "w") as f:
+              json.dump(config, f)
+          PY
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot=/private/var/tmp/_bazel_runner \
+            --cacheDir="$HOME/bazel-cache" \
+            build \
+            --configurationPath="$RUNNER_TEMP/configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --buildNumber=$((100000 + GITHUB_RUN_NUMBER)) \
+            --configuration=release_arm64
+          cp bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/Telegram.ipa"
+
+      # Saved even when the build fails or times out, so the next run continues where this one stopped.
+      - name: Save build cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ~/bazel-cache
+          key: bazel-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A draft release is visible only to people with write access to the repository.
+      - name: Publish IPA as a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/Telegram.ipa" \
+            --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Build $GITHUB_RUN_NUMBER" --notes "IPA for sideloading."
