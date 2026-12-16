@@ -10,8 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, macos-26, xcode-27]
+        runner: [macos-15, macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 5
     steps:
-      - run: uname -sm
+      - run: |
+          uname -sm
+          sw_vers -productVersion
+          ls /Applications | grep -i xcode
