@@ -73,6 +73,10 @@ jobs:
           grep -n -B1 -A1 'if False:' "$PLISTTOOL"
           sed -i '' -E "s/(\"bazel\": \"[0-9.]+:)[0-9a-f]+/\1$BAZEL_SHA_X86_64/" versions.json
           grep '"bazel"' versions.json
+          # The WebAssembly compiler is also pinned to its Apple silicon build: take the Intel one of wasi-sdk 33.
+          sed -i '' -e 's/arm64-macos/x86_64-macos/g' \
+            -e 's/85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78/18f3f201ba9734e6a4455b0b6410690395a55e9ffa9f6f5066f66083a94b93b3/' MODULE.bazel
+          grep -n -A2 'name = "wasi_sdk_macos"' MODULE.bazel
           # App extensions are left out: each one needs its own App ID when sideloading.
           echo 'build --//Telegram:disableExtensions' >> .bazelrc
 
