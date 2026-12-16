@@ -11,13 +11,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Official Telegram-iOS commit that the patches in patches/ are written against.
-  UPSTREAM_COMMIT: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+  # Official Telegram-iOS commit that the patches in patches/ are written against:
+  # version 13.0.1, the last one that builds with Xcode 26.6 and so runs on an Intel runner.
+  UPSTREAM_COMMIT: 14a2ebfc4632055855d49926e31f2b0c6d6e8edc
   SOURCE_DIR: /Users/Shared/telegram-ios
+  # versions.json pins the Apple silicon Bazel binary; this is the Intel one of the same release.
+  BAZEL_SHA_X86_64: 14c9bcb01303b38192e0e2895051c1bcf19bf89d7e416f5aeeeb48b6b624cfbf
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 360
 
     steps:
@@ -35,7 +38,7 @@ jobs:
 
       - name: Select Xcode and free disk space
         run: |
-          KEEP=$(cd /Applications/Xcode_27.1.app && pwd -P)
+          KEEP=$(cd /Applications/Xcode_26.6.app && pwd -P)
           sudo xcode-select -s "$KEEP/Contents/Developer"
           for app in /Applications/Xcode*.app; do
             [ -L "$app" ] && continue
@@ -63,6 +66,8 @@ jobs:
             echo "Applying $(basename "$patch")"
             git apply --verbose "$patch"
           done
+          sed -i '' -E "s/(\"bazel\": \"[0-9.]+:)[0-9a-f]+/\1$BAZEL_SHA_X86_64/" versions.json
+          grep '"bazel"' versions.json
           # App extensions are left out: each one needs its own App ID when sideloading.
           echo 'build --//Telegram:disableExtensions' >> .bazelrc
 
@@ -70,8 +75,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/bazel-cache
-          key: bazel-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: bazel-
+          key: bazel-intel-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bazel-intel-
 
       - name: Build
         timeout-minutes: 320
@@ -112,7 +117,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/bazel-cache
-          key: bazel-${{ github.run_id }}-${{ github.run_attempt }}
+          key: bazel-intel-${{ github.run_id }}-${{ github.run_attempt }}
 
       # A draft release is visible only to people with write access to the repository.
       - name: Publish IPA as a draft release
