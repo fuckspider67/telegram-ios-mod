@@ -1,0 +1,640 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+new file mode 100644
+index 00000000..83df920f
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -0,0 +1,247 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// Gifts that exist only on this device. They are "sent" without any request that spends Stars or Grams,
++// shown in the recipient's profile and in the chat, and each one is referenced by a message in the local
++// namespace, which the server never sees.
++
++public extension StarGiftReference {
++    var isLocal: Bool {
++        if case let .message(messageId) = self {
++            return messageId.namespace == Namespaces.Message.Local
++        }
++        return false
++    }
++}
++
++public func hasLocalStarGifts(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Bool {
++    return !LocalGiftStore.gifts(accountPeerId: accountPeerId, peerId: peerId).isEmpty
++}
++
++public func removeLocalStarGift(accountPeerId: EnginePeer.Id, reference: StarGiftReference) {
++    LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
++}
++
++struct LocalGiftItem: Codable {
++    var peerId: Int64
++    var gift: ProfileGiftsContext.State.StarGift
++}
++
++private struct LocalGiftList: Codable {
++    var items: [LocalGiftItem]
++}
++
++final class LocalGiftStore {
++    private static let lock = NSLock()
++    private static let versionPromise = ValuePromise<Int>(0, ignoreRepeated: false)
++    private static var version = 0
++
++    static var updated: Signal<Int, NoError> {
++        return self.versionPromise.get()
++    }
++
++    private static func key(accountPeerId: EnginePeer.Id) -> String {
++        return "localGifts.\(accountPeerId.toInt64())"
++    }
++
++    static func items(accountPeerId: EnginePeer.Id) -> [LocalGiftItem] {
++        guard let data = UserDefaults.standard.data(forKey: self.key(accountPeerId: accountPeerId)) else {
++            return []
++        }
++        return CodableEntry(data: data).get(LocalGiftList.self)?.items ?? []
++    }
++
++    static func update(accountPeerId: EnginePeer.Id, _ f: (inout [LocalGiftItem]) -> Void) {
++        self.lock.lock()
++        var items = self.items(accountPeerId: accountPeerId)
++        f(&items)
++        if let entry = CodableEntry(LocalGiftList(items: items)) {
++            UserDefaults.standard.set(entry.data, forKey: self.key(accountPeerId: accountPeerId))
++        }
++        self.version += 1
++        let version = self.version
++        self.lock.unlock()
++        self.versionPromise.set(version)
++    }
++
++    static func gifts(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> [ProfileGiftsContext.State.StarGift] {
++        return self.items(accountPeerId: accountPeerId).filter({ $0.peerId == peerId.toInt64() }).map({ $0.gift })
++    }
++
++    static func add(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id, gift: ProfileGiftsContext.State.StarGift) {
++        self.update(accountPeerId: accountPeerId) { items in
++            items.append(LocalGiftItem(peerId: peerId.toInt64(), gift: gift))
++        }
++    }
++
++    static func remove(accountPeerId: EnginePeer.Id, reference: StarGiftReference) {
++        self.update(accountPeerId: accountPeerId) { items in
++            items.removeAll(where: { $0.gift.reference == reference })
++        }
++    }
++
++    static func setSavedToProfile(accountPeerId: EnginePeer.Id, reference: StarGiftReference, added: Bool) {
++        self.update(accountPeerId: accountPeerId) { items in
++            guard let index = items.firstIndex(where: { $0.gift.reference == reference }) else {
++                return
++            }
++            items[index].gift = items[index].gift.withSavedToProfile(added)
++            if !added {
++                items[index].gift = items[index].gift.withPinnedToTop(false)
++            }
++        }
++    }
++
++    // Pinned gifts are shown in the order they are stored, so a newly pinned one goes to the end.
++    static func setPinnedToTop(accountPeerId: EnginePeer.Id, reference: StarGiftReference, pinnedToTop: Bool) {
++        self.update(accountPeerId: accountPeerId) { items in
++            guard let index = items.firstIndex(where: { $0.gift.reference == reference }) else {
++                return
++            }
++            var item = items.remove(at: index)
++            item.gift = item.gift.withPinnedToTop(pinnedToTop)
++            if pinnedToTop {
++                item.gift = item.gift.withSavedToProfile(true)
++            }
++            items.append(item)
++        }
++    }
++
++    // The peer's local gifts named in `references` become pinned in that order, its other ones unpinned.
++    static func setPinnedList(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id, references: [StarGiftReference]) {
++        self.update(accountPeerId: accountPeerId) { items in
++            var pinned: [LocalGiftItem] = []
++            for reference in references {
++                if let index = items.firstIndex(where: { $0.peerId == peerId.toInt64() && $0.gift.reference == reference }) {
++                    var item = items.remove(at: index)
++                    item.gift = item.gift.withPinnedToTop(true).withSavedToProfile(true)
++                    pinned.append(item)
++                }
++            }
++            for i in 0 ..< items.count {
++                if items[i].peerId == peerId.toInt64() {
++                    items[i].gift = items[i].gift.withPinnedToTop(false)
++                }
++            }
++            items.append(contentsOf: pinned)
++        }
++    }
++}
++
++private extension StarGift.UniqueGift {
++    // The same collectible, owned by `peerId` and not listed for sale.
++    func withLocalOwner(_ peerId: EnginePeer.Id) -> StarGift.UniqueGift {
++        return StarGift.UniqueGift(id: self.id, giftId: self.giftId, title: self.title, number: self.number, slug: self.slug, owner: .peerId(peerId), attributes: self.attributes, availability: self.availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: self.releasedBy, valueAmount: self.valueAmount, valueCurrency: self.valueCurrency, valueUsdAmount: self.valueUsdAmount, flags: self.flags, themePeerId: self.themePeerId, peerColor: self.peerColor, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
++    }
++}
++
++// Puts the service message into the chat with `peerId` and returns the id the gift is referenced by.
++private func addLocalGiftMessage(transaction: Transaction, accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id, timestamp: Int32, action: TelegramMediaActionType) -> MessageId {
++    if peerId.namespace == Namespaces.Peer.CloudUser {
++        let randomId = Int64.random(in: Int64.min ... Int64.max)
++        let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [], media: [TelegramMediaAction(action: action)])
++        if let id = transaction.addMessages([message], location: .Random)[randomId] {
++            updatePeerChatInclusionWithMinTimestamp(transaction: transaction, id: peerId, minTimestamp: timestamp, forceRootGroupIfNotExists: true)
++            return id
++        }
++    }
++    // Channels get no message, only the gift in their profile.
++    return MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: Int32.random(in: 1_000_000_000 ..< Int32.max))
++}
++
++// Takes the price from the balance this device shows.
++private func spendLocalBalance(account: Account, amount: CurrencyAmount) {
++    Queue.mainQueue().async {
++        let context = amount.currency == .ton ? account.stateManager.tonContext : account.stateManager.starsContext
++        guard let context, let balance = context.currentState?.balance else {
++            return
++        }
++        context.setLocalBalance(max(StarsAmount(value: 0, nanos: 0), balance - amount.amount))
++    }
++}
++
++private func localProfileGift(gift: StarGift, messageId: MessageId, timestamp: Int32, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> ProfileGiftsContext.State.StarGift {
++    return ProfileGiftsContext.State.StarGift(gift: gift, reference: .message(messageId: messageId), fromPeer: nil, date: timestamp, text: text, entities: entities, nameHidden: nameHidden, savedToProfile: true, pinnedToTop: false, convertStars: nil, canUpgrade: false, canExportDate: nil, upgradeStars: nil, transferStars: nil, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
++}
++
++private func uniqueGiftAction(gift: StarGift.UniqueGift, isTransferred: Bool, resaleAmount: CurrencyAmount?, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> TelegramMediaActionType {
++    return .starGiftUnique(gift: .unique(gift), isUpgrade: false, isTransferred: isTransferred, savedToProfile: true, canExportDate: nil, transferStars: nil, isRefunded: false, isPrepaidUpgrade: false, peerId: nil, senderId: nil, savedId: nil, resaleAmount: resaleAmount, canTransferDate: nil, canResaleDate: nil, dropOriginalDetailsStars: nil, assigned: false, fromOffer: false, canCraftAt: nil, isCrafted: false, text: text, entities: entities, nameHidden: nameHidden)
++}
++
++// A gift from the catalogue.
++func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId: Int64, hideName: Bool, includeUpgrade: Bool, text: String?, entities: [MessageTextEntity]?) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
++    return _internal_cachedStarGifts(postbox: account.postbox)
++    |> take(1)
++    |> castError(SendBotPaymentFormError.self)
++    |> mapToSignal { list -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
++        var foundGift: StarGift.Gift?
++        for item in list?.items ?? [] {
++            if case let .generic(gift) = item, gift.id == giftId {
++                foundGift = gift
++                break
++            }
++        }
++        guard let gift = foundGift else {
++            return .fail(.generic)
++        }
++
++        var price = gift.price
++        if includeUpgrade, let upgradeStars = gift.upgradeStars {
++            price += upgradeStars
++        }
++        let giftText: String? = (text ?? "").isEmpty ? nil : text
++        let timestamp = Int32(Date().timeIntervalSince1970)
++
++        return account.postbox.transaction { transaction -> SendBotPaymentResult in
++            let action: TelegramMediaActionType = .starGift(gift: .generic(gift), convertStars: nil, text: giftText, entities: entities, nameHidden: hideName, savedToProfile: true, converted: false, upgraded: false, canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: nil, senderId: nil, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: nil, number: nil)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
++            LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName))
++            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars))
++            return .done(receiptMessageId: nil, subscriptionPeerId: nil, uniqueStarGift: nil)
++        }
++        |> castError(SendBotPaymentFormError.self)
++    }
++}
++
++// A collectible listed on the official market. The listing itself is left untouched.
++func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool, text: String?, entities: [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError> {
++    return _internal_getUniqueStarGift(account: account, slug: slug)
++    |> mapError { _ -> BuyStarGiftError in
++        return .generic
++    }
++    |> mapToSignal { uniqueGift -> Signal<Never, BuyStarGiftError> in
++        let finalPrice = price ?? uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
++        let giftText: String? = (text ?? "").isEmpty ? nil : text
++        let timestamp = Int32(Date().timeIntervalSince1970)
++
++        return account.postbox.transaction { transaction -> Void in
++            let ownedGift = uniqueGift.withLocalOwner(peerId)
++            let action = uniqueGiftAction(gift: ownedGift, isTransferred: false, resaleAmount: finalPrice, text: giftText, entities: entities, nameHidden: hideName)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
++            LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName))
++            if let finalPrice {
++                spendLocalBalance(account: account, amount: finalPrice)
++            }
++        }
++        |> castError(BuyStarGiftError.self)
++        |> ignoreValues
++    }
++}
++
++// Passing a local collectible on to another chat.
++func _internal_transferLocalStarGift(account: Account, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
++    return account.postbox.transaction { transaction -> Void in
++        guard let item = LocalGiftStore.items(accountPeerId: account.peerId).first(where: { $0.gift.reference == reference }), case let .unique(uniqueGift) = item.gift.gift else {
++            return
++        }
++        let timestamp = Int32(Date().timeIntervalSince1970)
++        let ownedGift = uniqueGift.withLocalOwner(peerId)
++        let action = uniqueGiftAction(gift: ownedGift, isTransferred: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
++        let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
++        LocalGiftStore.remove(accountPeerId: account.peerId, reference: reference)
++        LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false))
++    }
++    |> castError(TransferStarGiftError.self)
++    |> ignoreValues
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+index 97a1546c..7094482e 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+@@ -1396,6 +1396,10 @@ func managedStarGiftsUpdates(postbox: Postbox, network: Network, accountPeerId:
+ }
+ 
+ func _internal_convertStarGift(account: Account, reference: StarGiftReference) -> Signal<Never, NoError> {
++    if reference.isLocal {
++        LocalGiftStore.remove(accountPeerId: account.peerId, reference: reference)
++        return .complete()
++    }
+     return account.postbox.transaction { transaction in
+         return reference.apiStarGiftReference(transaction: transaction)
+     }
+@@ -1429,6 +1433,10 @@ func _internal_convertStarGift(account: Account, reference: StarGiftReference) -
+ }
+ 
+ func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
++    if reference.isLocal {
++        LocalGiftStore.setSavedToProfile(accountPeerId: account.peerId, reference: reference, added: added)
++        return .complete()
++    }
+     var flags: Int32 = 0
+     if !added {
+         flags |= (1 << 0)
+@@ -1491,39 +1499,8 @@ public enum UpgradeStarGiftError {
+ }
+ 
+ func _internal_buyStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
+-    let source: BotPaymentInvoiceSource = .starGiftResale(slug: slug, toPeerId: peerId, ton: price?.currency == .ton, hideName: hideName, text: text, entities: entities)
+-    return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: nil)
+-    |> map(Optional.init)
+-    |> `catch` { error -> Signal<BotPaymentForm?, BuyStarGiftError> in
+-        if case let .starGiftResellTooEarly(timestamp) = error {
+-            return .fail(.starGiftResellTooEarly(timestamp))
+-        }
+-        return .fail(.generic)
+-    }
+-    |> mapToSignal { paymentForm in
+-        if let paymentForm {
+-            if let paymentPrice = paymentForm.invoice.prices.first?.amount, let price, paymentPrice > price.amount.value {
+-                let currencyAmount: CurrencyAmount
+-                if paymentForm.invoice.currency == "TON" {
+-                    currencyAmount = CurrencyAmount(amount: StarsAmount(value: paymentPrice, nanos: 0), currency: .ton)
+-                } else {
+-                    currencyAmount = CurrencyAmount(amount: StarsAmount(value: paymentPrice, nanos: 0), currency: .stars)
+-                }
+-                return .fail(.priceChanged(currencyAmount))
+-            }
+-            return _internal_sendStarsPaymentForm(account: account, formId: paymentForm.id, source: source)
+-            |> mapError { error -> BuyStarGiftError in
+-                if case let .serverProvided(text) = error {
+-                    return .serverProvided(text)
+-                } else {
+-                    return .generic
+-                }
+-            }
+-            |> ignoreValues
+-        } else {
+-            return .fail(.generic)
+-        }
+-    }
++    // This build never spends real Stars or Grams on a gift.
++    return _internal_buyLocalStarGift(account: account, slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
+ }
+ 
+ public enum DropStarGiftOriginalDetailsError {
+@@ -1593,6 +1570,9 @@ func _internal_dropStarGiftOriginalDetails(account: Account, reference: StarGift
+ }
+ 
+ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
++    if reference.isLocal {
++        return _internal_transferLocalStarGift(account: account, reference: reference, peerId: peerId)
++    }
+     return account.postbox.transaction { transaction -> (Api.InputPeer, Api.InputSavedStarGift)? in
+         guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer), let starGift = reference.apiStarGiftReference(transaction: transaction) else {
+             return nil
+@@ -1943,6 +1923,9 @@ private final class ProfileGiftsContextImpl {
+     
+     private var notificationsEnabled: Bool?
+     
++    private var localGifts: [ProfileGiftsContext.State.StarGift] = []
++    private let localDisposable = MetaDisposable()
++    
+     var _state: ProfileGiftsContext.State?
+     private let stateValue = Promise<ProfileGiftsContext.State>()
+     var state: Signal<ProfileGiftsContext.State, NoError> {
+@@ -1967,12 +1950,34 @@ private final class ProfileGiftsContextImpl {
+         self.limit = limit
+         
+         self.loadMore()
++        
++        if collectionId == nil {
++            let accountPeerId = account.peerId
++            let postbox = account.postbox
++            self.localDisposable.set((LocalGiftStore.updated
++            |> mapToSignal { _ -> Signal<[ProfileGiftsContext.State.StarGift], NoError> in
++                return postbox.transaction { transaction -> [ProfileGiftsContext.State.StarGift] in
++                    let sender = transaction.getPeer(accountPeerId).flatMap { EnginePeer($0) }
++                    return LocalGiftStore.gifts(accountPeerId: accountPeerId, peerId: peerId).map { gift in
++                        return gift.withFromPeer(gift.nameHidden ? nil : sender)
++                    }
++                }
++            }
++            |> deliverOn(queue)).start(next: { [weak self] gifts in
++                guard let self else {
++                    return
++                }
++                self.localGifts = gifts
++                self.pushState()
++            }))
++        }
+     }
+     
+     deinit {
+         self.disposable.dispose()
+         self.cacheDisposable.dispose()
+         self.actionDisposable.dispose()
++        self.localDisposable.dispose()
+     }
+     
+     func reload() {
+@@ -2201,6 +2206,10 @@ private final class ProfileGiftsContextImpl {
+     }
+     
+     func updateStarGiftPinnedToTop(reference: StarGiftReference, pinnedToTop: Bool) {
++        if reference.isLocal {
++            LocalGiftStore.setPinnedToTop(accountPeerId: self.account.peerId, reference: reference, pinnedToTop: pinnedToTop)
++            return
++        }
+         var pinnedGifts = self.gifts.filter { $0.pinnedToTop }
+         var saveToProfile = false
+         if var gift = self.gifts.first(where: { $0.reference == reference }) {
+@@ -2283,6 +2292,12 @@ private final class ProfileGiftsContextImpl {
+     }
+     
+     public func updatePinnedToTopStarGifts(references: [StarGiftReference]) {
++        if !self.localGifts.isEmpty {
++            LocalGiftStore.setPinnedList(accountPeerId: self.account.peerId, peerId: self.peerId, references: references.filter { $0.isLocal })
++        }
++        if references.allSatisfy({ $0.isLocal }) && !self.gifts.contains(where: { $0.pinnedToTop }) {
++            return
++        }
+         let existingGifts = Set(references)
+         var saveSignals: [Signal<Never, NoError>] = []
+         let currentPinnedGifts = self.gifts.filter { gift in
+@@ -2349,6 +2364,10 @@ private final class ProfileGiftsContextImpl {
+     }
+         
+     func convertStarGift(reference: StarGiftReference) {
++        if reference.isLocal {
++            LocalGiftStore.remove(accountPeerId: self.account.peerId, reference: reference)
++            return
++        }
+         self.actionDisposable.set(
+             _internal_convertStarGift(account: self.account, reference: reference).startStrict()
+         )
+@@ -2361,6 +2380,9 @@ private final class ProfileGiftsContextImpl {
+     }
+     
+     func transferStarGift(prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
++        if reference.isLocal {
++            return _internal_transferStarGift(account: self.account, prepaid: prepaid, reference: reference, peerId: peerId)
++        }
+         if let count = self.count {
+             self.count = max(0, count - 1)
+         }
+@@ -2687,6 +2709,43 @@ private final class ProfileGiftsContextImpl {
+         self.loadMore()
+     }
+         
++    private func matchesFilter(_ gift: ProfileGiftsContext.State.StarGift) -> Bool {
++        // The second filter is the upgrade queue, which a local gift cannot take part in.
++        if self.filter.contains(.peerColor) || self.filter == [.displayed, .hidden, .limitedUpgradable] {
++            return false
++        }
++        if gift.savedToProfile {
++            if !self.filter.contains(.displayed) {
++                return false
++            }
++        } else if !self.filter.contains(.hidden) {
++            return false
++        }
++        switch gift.gift {
++        case .unique:
++            return self.filter.contains(.unique)
++        case let .generic(genericGift):
++            if genericGift.availability == nil {
++                return self.filter.contains(.unlimited)
++            } else if genericGift.upgradeStars != nil {
++                return self.filter.contains(.limitedUpgradable)
++            } else {
++                return self.filter.contains(.limitedNonUpgradable)
++            }
++        }
++    }
++    
++    private func mergedGifts(_ gifts: [ProfileGiftsContext.State.StarGift], with localGifts: [ProfileGiftsContext.State.StarGift]) -> [ProfileGiftsContext.State.StarGift] {
++        if localGifts.isEmpty {
++            return gifts
++        }
++        var result = gifts.filter { $0.pinnedToTop }
++        result.append(contentsOf: localGifts.filter { $0.pinnedToTop })
++        result.append(contentsOf: localGifts.filter { !$0.pinnedToTop }.sorted(by: { $0.date > $1.date }))
++        result.append(contentsOf: gifts.filter { !$0.pinnedToTop })
++        return result
++    }
++    
+     private func pushState() {
+         let useMainData = (self.filter == .All && self.sorting == .date) || self.filteredCount == nil
+         
+@@ -2694,12 +2753,19 @@ private final class ProfileGiftsContextImpl {
+         let effectiveCount = useMainData ? self.count : self.filteredCount
+         let effectiveDataState = useMainData ? self.dataState : self.filteredDataState
+         
++        let allLocalGifts = self.filter.contains(.peerColor) ? [] : self.localGifts
++        let visibleLocalGifts = self.localGifts.filter { self.matchesFilter($0) }
++        var totalCount = effectiveCount
++        if !visibleLocalGifts.isEmpty {
++            totalCount = (effectiveCount ?? 0) + Int32(visibleLocalGifts.count)
++        }
++        
+         let state = ProfileGiftsContext.State(
+             filter: self.filter,
+             sorting: self.sorting,
+-            gifts: self.gifts,
+-            filteredGifts: effectiveGifts,
+-            count: effectiveCount,
++            gifts: self.mergedGifts(self.gifts, with: allLocalGifts),
++            filteredGifts: self.mergedGifts(effectiveGifts, with: visibleLocalGifts),
++            count: totalCount,
+             dataState: effectiveDataState,
+             notificationsEnabled: self.notificationsEnabled
+         )
+@@ -3779,6 +3845,9 @@ extension StarGiftReference {
+     func apiStarGiftReference(transaction: Transaction) -> Api.InputSavedStarGift? {
+         switch self {
+         case let .message(messageId):
++            if messageId.namespace == Namespaces.Message.Local {
++                return nil
++            }
+             return .inputSavedStarGiftUser(.init(msgId: messageId.id))
+         case let .peer(peerId, id):
+             guard let inputPeer = transaction.getPeer(peerId).flatMap({ apiInputPeer($0) }) else {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+index f433698f..32ac5e66 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+@@ -1638,6 +1638,13 @@ public final class StarsSubscriptionsContext {
+ 
+ 
+ func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: BotPaymentInvoiceSource) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
++    // This build never spends real Stars on a gift: it is "sent" on this device only.
++    if case let .starGift(hideName, includeUpgrade, peerId, giftId, text, entities) = source {
++        return _internal_sendLocalStarGift(account: account, peerId: peerId, giftId: giftId, hideName: hideName, includeUpgrade: includeUpgrade, text: text, entities: entities)
++    }
++    if case .starGiftAuctionBid = source {
++        return .fail(.generic)
++    }
+     return account.postbox.transaction { transaction -> Api.InputInvoice? in
+         return _internal_parseInputInvoice(transaction: transaction, source: source)
+     }
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+index b33cdf79..e2f97a11 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+@@ -7476,6 +7476,9 @@ private extension StarGiftReference {
+     var stringValue: String {
+         switch self {
+         case let .message(messageId):
++            if self.isLocal {
++                return "l_\(messageId.peerId.toInt64())_\(messageId.id)"
++            }
+             return "m_\(messageId.id)"
+         case let .peer(peerId, id):
+             return "p_\(peerId.toInt64())_\(id)"
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift
+index 59892f67..4ddf983a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift
+@@ -1578,7 +1578,7 @@ func peerInfoScreenData(
+                 if isMyProfile {
+                     availablePanes?.insert(.stories, at: 0)
+                     if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData {
+-                        if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {
++                        if (cachedData.starGiftsCount ?? 0) > 0 || hasLocalStarGifts(accountPeerId: context.account.peerId, peerId: peerView.peerId) {
+                             availablePanes?.insert(.gifts, at: 1)
+                         }
+                     }
+@@ -1591,7 +1591,7 @@ func peerInfoScreenData(
+                     }
+                     
+                     if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData, peerView.peerId != context.account.peerId {
+-                        if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {
++                        if (cachedData.starGiftsCount ?? 0) > 0 || hasLocalStarGifts(accountPeerId: context.account.peerId, peerId: peerView.peerId) {
+                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
+                         }
+                     }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
+index aa96cd0f..13ea1fe0 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
+@@ -1056,6 +1056,9 @@ private extension StarGiftReference {
+     var stringValue: String {
+         switch self {
+         case let .message(messageId):
++            if self.isLocal {
++                return "l_\(messageId.peerId.toInt64())_\(messageId.id)"
++            }
+             return "m_\(messageId.id)"
+         case let .peer(peerId, id):
+             return "p_\(peerId.toInt64())_\(id)"
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+index 077d59ae..2889a1f5 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+@@ -987,8 +987,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+             profileGifts = self.profileGifts
+         }
+         
++        let isLocalGift = gift.reference?.isLocal ?? false
++        
+         var items: [ContextMenuItem] = []
+-        if canManage {
++        if canManage && !isLocalGift {
+             items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_AddToCollection, textLayout: .twoLinesMax, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/Gifts/AddToCollection"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                 var subItems: [ContextMenuItem] = []
+                 
+@@ -1094,7 +1096,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+             items.append(.separator)
+         }
+         
+-        if canManage {
++        if canManage || isLocalGift {
+             if case .unique = gift.gift, case .all = self.currentCollection {
+                 items.append(.action(ContextMenuActionItem(text: gift.pinnedToTop ? strings.PeerInfo_Gifts_Context_Unpin : strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: gift.pinnedToTop ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                     c?.dismiss(completion: { [weak self] in
+@@ -1138,7 +1140,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+                 isReorderableGift = true
+             }
+             
+-            if isReorderableGift && canManage && canReorder {
++            if isReorderableGift && canManage && canReorder && !isLocalGift {
+                 items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Reorder, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReorderItems"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                     c?.dismiss(completion: { [weak self] in
+                         guard let self else {
+@@ -1149,7 +1151,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+                 })))
+             }
+             
+-            if case let .unique(uniqueGift) = gift.gift, self.peerId == self.context.account.peerId {
++            if case let .unique(uniqueGift) = gift.gift, self.peerId == self.context.account.peerId, !isLocalGift {
+                 items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Wear, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/WearIcon"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                     c?.dismiss(completion: { [weak self] in
+                         guard let self else {
+@@ -1180,6 +1182,17 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+             }
+         }
+         
++        if isLocalGift, let reference = gift.reference {
++            items.append(.action(ContextMenuActionItem(text: "Удалить подарок", textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak self] c, f in
++                c?.dismiss(completion: { [weak self] in
++                    guard let self else {
++                        return
++                    }
++                    removeLocalStarGift(accountPeerId: self.context.account.peerId, reference: reference)
++                })
++            })))
++        }
++        
+         if case let .unique(gift) = gift.gift {
+             let link = "https://t.me/nft/\(gift.slug)"
+             
+diff --git a/submodules/TelegramUI/Sources/AccountContext.swift b/submodules/TelegramUI/Sources/AccountContext.swift
+index c4accd87..6b9c9d2d 100644
+--- a/submodules/TelegramUI/Sources/AccountContext.swift
++++ b/submodules/TelegramUI/Sources/AccountContext.swift
+@@ -381,7 +381,7 @@ public final class AccountContextImpl: AccountContext {
+         }
+         
+         self.account.stateManager.starsContext = self.starsContext
+-        self.account.stateManager.tonContext = self.starsContext
++        self.account.stateManager.tonContext = self.tonContext
+                 
+         self.cachedGroupCallContexts = AccountGroupCallContextCacheImpl()
+         
