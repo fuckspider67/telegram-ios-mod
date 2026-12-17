@@ -5,6 +5,7 @@ Not affiliated with Telegram.
 
 - `.github/workflows/build.yml` builds an IPA from a pinned upstream commit.
 - `patches/` holds the changes applied on top of it.
+- `keys/revoked.txt` is the signed list of revoked access keys that the app reads.
 
 The build needs the repository secrets `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`
 (from <https://my.telegram.org/apps>).

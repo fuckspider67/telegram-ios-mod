@@ -1,0 +1,787 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index 390b28b2..58b8fc77 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -49,8 +49,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openMessagePrivacy: () -> Void
+     let openGiftsPrivacy: () -> Void
+     let openLocalBalance: () -> Void
++    let toggleHidePhoneNumber: (Bool) -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -76,6 +77,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openMessagePrivacy = openMessagePrivacy
+         self.openGiftsPrivacy = openGiftsPrivacy
+         self.openLocalBalance = openLocalBalance
++        self.toggleHidePhoneNumber = toggleHidePhoneNumber
+     }
+ }
+ 
+@@ -107,6 +109,7 @@ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
+ 
+ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localBalance(String)
++    case hidePhoneNumber(String, Bool)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+     case phoneNumberPrivacy(PresentationTheme, String, String)
+@@ -143,7 +146,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .localBalance:
++        case .localBalance, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -165,6 +168,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     var stableId: Int32 {
+         switch self {
+             case .localBalance:
++                return -1
++            case .hidePhoneNumber:
+                 return 0
+             case .blockedPeers:
+                 return 1
+@@ -243,6 +248,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 } else {
+                     return false
+                 }
++            case let .hidePhoneNumber(text, value):
++                if case .hidePhoneNumber(text, value) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .privacyHeader(lhsTheme, lhsText):
+                 if case let .privacyHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                     return true
+@@ -455,6 +466,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stars, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openLocalBalance()
+                 })
++            case let .hidePhoneNumber(text, value):
++                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
++                    arguments.toggleHidePhoneNumber(value)
++                })
+             case let .privacyHeader(_, text):
+                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+             case let .blockedPeers(_, text, value):
+@@ -684,6 +699,7 @@ private func privacyAndSecurityControllerEntries(
+     var entries: [PrivacyAndSecurityEntry] = []
+     
+     entries.append(.localBalance("Локальный баланс"))
++    entries.append(.hidePhoneNumber("Скрыть номер в профиле", ModSettings.hidePhoneNumber))
+     entries.append(.blockedPeers(presentationData.theme, presentationData.strings.Settings_BlockedUsers, blockedPeerCount == nil ? "" : (blockedPeerCount == 0 ? presentationData.strings.PrivacySettings_BlockedPeersEmpty : "\(blockedPeerCount!)")))
+     if activeWebsitesCount != 0 {
+         entries.append(.activeSessions(presentationData.theme, presentationData.strings.PrivacySettings_WebSessions, activeWebsitesCount == 0 ? "" : "\(activeWebsitesCount)"))
+@@ -1580,6 +1596,8 @@ public func privacyAndSecurityController(
+         }))
+     }, openLocalBalance: {
+         openLocalBalanceImpl?()
++    }, toggleHidePhoneNumber: { value in
++        ModSettings.hidePhoneNumber = value
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+new file mode 100644
+index 00000000..b978d346
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -0,0 +1,291 @@
++import Foundation
++import CryptoKit
++import Security
++import SwiftSignalKit
++
++/// Why the mod can or cannot be used right now.
++public enum ModLicenseStatus: Equatable {
++    /// The key is valid. `expiry` is nil for a key with no end date.
++    case active(expiry: Int64?)
++    case missing
++    case invalid
++    case otherDevice
++    case expired
++    case revoked
++    /// The revocation list has not been read for too long.
++    case needsConnection
++}
++
++/// Display settings of the mod, kept on this device.
++public enum ModSettings {
++    private static let hidePhoneNumberKey = "modHidePhoneNumber"
++
++    /// Whether the account's own phone number is left out of Settings and the profile.
++    public static var hidePhoneNumber: Bool {
++        get {
++            return UserDefaults.standard.bool(forKey: self.hidePhoneNumberKey)
++        }
++        set {
++            UserDefaults.standard.set(newValue, forKey: self.hidePhoneNumberKey)
++        }
++    }
++}
++
++/// The signed access key of this build. Keys are made by the owner's key manager, which keeps the private key,
++/// so they can be checked here but not created.
++public final class ModLicense {
++    /// The license of this device.
++    public static let shared = ModLicense()
++
++    private static let publicKey = "F4FqakYivgPrfrMeo5h0w9XnkfGN+Xpo7ySMiko0Kl0="
++    private static let revocationUrl = "https://raw.githubusercontent.com/fuckspider67/telegram-ios-mod/main/keys/revoked.txt"
++    private static let offlineLimit: Int64 = 7 * 24 * 60 * 60
++
++    private struct Stored: Codable {
++        var deviceId: UInt32
++        var key: String?
++        var lastSeen: Int64
++        var lastSync: Int64
++        var revocationList: String?
++    }
++
++    private struct Key {
++        var id: UInt32
++        var expiry: Int64
++        var deviceId: UInt32
++    }
++
++    private struct RevocationList {
++        var issued: Int64
++        var ids: Set<UInt32>
++    }
++
++    private let lock = NSLock()
++    private var stored: Stored
++
++    private init() {
++        if let stored = ModLicense.load() {
++            self.stored = stored
++        } else {
++            self.stored = Stored(deviceId: UInt32.random(in: 1 ... UInt32.max), key: nil, lastSeen: 0, lastSync: 0, revocationList: nil)
++            ModLicense.save(self.stored)
++        }
++    }
++
++    /// The code of this device, to make a key that works only here.
++    public var deviceCode: String {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        let text = String(format: "%08X", self.stored.deviceId)
++        return "\(text.prefix(4))-\(text.suffix(4))"
++    }
++
++    /// The state of the stored key.
++    public var status: ModLicenseStatus {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        guard let text = self.stored.key else {
++            return .missing
++        }
++        guard let key = ModLicense.parseKey(text) else {
++            return .invalid
++        }
++        let now = self.currentTime()
++        let status = self.check(key, now: now)
++        if case .active = status, now - self.stored.lastSync > ModLicense.offlineLimit {
++            return .needsConnection
++        }
++        return status
++    }
++
++    /// Whether the mod's features may be used.
++    public var isActive: Bool {
++        if case .active = self.status {
++            return true
++        }
++        return false
++    }
++
++    /// Stores `text` as the key of this device if it can be used here.
++    public func activate(_ text: String) -> ModLicenseStatus {
++        let text = text.components(separatedBy: .whitespacesAndNewlines).joined()
++        guard let key = ModLicense.parseKey(text) else {
++            return .invalid
++        }
++        self.lock.lock()
++        let now = self.currentTime()
++        let status = self.check(key, now: now)
++        if case .active = status {
++            self.stored.key = text
++            if self.stored.lastSync == 0 {
++                self.stored.lastSync = now
++            }
++            ModLicense.save(self.stored)
++        }
++        self.lock.unlock()
++
++        if case .active = status {
++            return self.status
++        }
++        return status
++    }
++
++    /// Reads the list of revoked keys and the server's time. `completion` runs on the main queue.
++    public func refresh(completion: @escaping () -> Void) {
++        guard let url = URL(string: ModLicense.revocationUrl) else {
++            return
++        }
++        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
++        let task = URLSession.shared.dataTask(with: request, completionHandler: { [weak self] data, response, _ in
++            if let self, let data, let response = response as? HTTPURLResponse, response.statusCode == 200, let text = String(data: data, encoding: .utf8) {
++                self.apply(list: text.trimmingCharacters(in: .whitespacesAndNewlines), serverDate: response.allHeaderFields["Date"] as? String)
++            }
++            Queue.mainQueue().async(completion)
++        })
++        task.resume()
++    }
++
++    private func apply(list: String, serverDate: String?) {
++        guard let parsed = ModLicense.parseList(list) else {
++            return
++        }
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        // An older list never replaces a newer one.
++        if parsed.issued >= (self.stored.revocationList.flatMap(ModLicense.parseList)?.issued ?? 0) {
++            self.stored.revocationList = list
++        }
++
++        var now = max(Int64(Date().timeIntervalSince1970), self.stored.lastSeen)
++        if let serverDate {
++            let formatter = DateFormatter()
++            formatter.locale = Locale(identifier: "en_US_POSIX")
++            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
++            if let date = formatter.date(from: serverDate) {
++                now = Int64(date.timeIntervalSince1970)
++            }
++        }
++        self.stored.lastSeen = now
++        self.stored.lastSync = now
++        ModLicense.save(self.stored)
++    }
++
++    // Never goes back, so that turning the clock back does not extend a key. Called with the lock held.
++    private func currentTime() -> Int64 {
++        let now = max(Int64(Date().timeIntervalSince1970), self.stored.lastSeen)
++        if now - self.stored.lastSeen > 60 {
++            self.stored.lastSeen = now
++            ModLicense.save(self.stored)
++        }
++        return now
++    }
++
++    // Called with the lock held.
++    private func check(_ key: Key, now: Int64) -> ModLicenseStatus {
++        if key.deviceId != 0 && key.deviceId != self.stored.deviceId {
++            return .otherDevice
++        }
++        if let list = self.stored.revocationList.flatMap(ModLicense.parseList), list.ids.contains(key.id) {
++            return .revoked
++        }
++        if key.expiry != 0 && now >= key.expiry {
++            return .expired
++        }
++        return .active(expiry: key.expiry == 0 ? nil : key.expiry)
++    }
++
++    // The part of `data` in front of its signature, if the signature is ours.
++    private static func verified(_ data: Data) -> Data? {
++        guard data.count > 64, let keyData = Data(base64Encoded: self.publicKey), let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
++            return nil
++        }
++        let payload = Data(data.prefix(data.count - 64))
++        let signature = Data(data.suffix(64))
++        guard publicKey.isValidSignature(signature, for: payload) else {
++            return nil
++        }
++        return payload
++    }
++
++    private static func number(_ data: Data, offset: Int, count: Int) -> UInt32 {
++        var value: UInt32 = 0
++        for i in 0 ..< count {
++            value = (value << 8) | UInt32(data[offset + i])
++        }
++        return value
++    }
++
++    private static func parseKey(_ text: String) -> Key? {
++        guard text.hasPrefix("FS-") else {
++            return nil
++        }
++        var base64 = String(text.dropFirst(3)).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
++        while base64.count % 4 != 0 {
++            base64.append("=")
++        }
++        guard let data = Data(base64Encoded: base64), let payload = self.verified(data), payload.count == 13, payload[0] == 1 else {
++            return nil
++        }
++        return Key(id: self.number(payload, offset: 1, count: 4), expiry: Int64(self.number(payload, offset: 5, count: 4)), deviceId: self.number(payload, offset: 9, count: 4))
++    }
++
++    private static func parseList(_ text: String) -> RevocationList? {
++        guard let data = Data(base64Encoded: text), let payload = self.verified(data), payload.count >= 7, payload[0] == 2 else {
++            return nil
++        }
++        let count = Int(self.number(payload, offset: 5, count: 2))
++        guard payload.count == 7 + count * 4 else {
++            return nil
++        }
++        var ids = Set<UInt32>()
++        for i in 0 ..< count {
++            ids.insert(self.number(payload, offset: 7 + i * 4, count: 4))
++        }
++        return RevocationList(issued: Int64(self.number(payload, offset: 1, count: 4)), ids: ids)
++    }
++
++    private static let storageKey = "modLicense"
++
++    private static var keychainQuery: [String: Any] {
++        return [
++            kSecClass as String: kSecClassGenericPassword,
++            kSecAttrService as String: "mod.license",
++            kSecAttrAccount as String: "state"
++        ]
++    }
++
++    // The keychain copy outlives a reinstall. The defaults copy covers a keychain that cannot be used.
++    private static func load() -> Stored? {
++        var query = self.keychainQuery
++        query[kSecReturnData as String] = true
++        var result: CFTypeRef?
++        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data, let stored = try? JSONDecoder().decode(Stored.self, from: data) {
++            return stored
++        }
++        if let data = UserDefaults.standard.data(forKey: self.storageKey) {
++            return try? JSONDecoder().decode(Stored.self, from: data)
++        }
++        return nil
++    }
++
++    private static func save(_ stored: Stored) {
++        guard let data = try? JSONEncoder().encode(stored) else {
++            return
++        }
++        UserDefaults.standard.set(data, forKey: self.storageKey)
++
++        let status = SecItemUpdate(self.keychainQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
++        if status == errSecItemNotFound {
++            var query = self.keychainQuery
++            query[kSecValueData as String] = data
++            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
++            SecItemAdd(query as CFDictionary, nil)
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+index 83df920f..e3ee9543 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -66,6 +66,9 @@ final class LocalGiftStore {
+     }
+ 
+     static func gifts(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> [ProfileGiftsContext.State.StarGift] {
++        guard ModLicense.shared.isActive else {
++            return []
++        }
+         return self.items(accountPeerId: accountPeerId).filter({ $0.peerId == peerId.toInt64() }).map({ $0.gift })
+     }
+ 
+@@ -171,6 +174,9 @@ private func uniqueGiftAction(gift: StarGift.UniqueGift, isTransferred: Bool, re
+ 
+ // A gift from the catalogue.
+ func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId: Int64, hideName: Bool, includeUpgrade: Bool, text: String?, entities: [MessageTextEntity]?) -> Signal<SendBotPaymentResult, SendBotPaymentFormError> {
++    guard ModLicense.shared.isActive else {
++        return .fail(.generic)
++    }
+     return _internal_cachedStarGifts(postbox: account.postbox)
+     |> take(1)
+     |> castError(SendBotPaymentFormError.self)
+@@ -206,6 +212,9 @@ func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId
+ 
+ // A collectible listed on the official market. The listing itself is left untouched.
+ func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool, text: String?, entities: [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError> {
++    guard ModLicense.shared.isActive else {
++        return .fail(.generic)
++    }
+     return _internal_getUniqueStarGift(account: account, slug: slug)
+     |> mapError { _ -> BuyStarGiftError in
+         return .generic
+@@ -231,6 +240,9 @@ func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePe
+ 
+ // Passing a local collectible on to another chat.
+ func _internal_transferLocalStarGift(account: Account, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
++    guard ModLicense.shared.isActive else {
++        return .fail(.generic)
++    }
+     return account.postbox.transaction { transaction -> Void in
+         guard let item = LocalGiftStore.items(accountPeerId: account.peerId).first(where: { $0.gift.reference == reference }), case let .unique(uniqueGift) = item.gift.gift else {
+             return
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+index 32ac5e66..5ccccf65 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+@@ -576,7 +576,7 @@ private final class StarsContextImpl {
+     }
+ 
+     var localBalance: StarsAmount? {
+-        guard let value = UserDefaults.standard.object(forKey: self.localBalanceKey) as? NSNumber else {
++        guard ModLicense.shared.isActive, let value = UserDefaults.standard.object(forKey: self.localBalanceKey) as? NSNumber else {
+             return nil
+         }
+         return StarsAmount(value: value.int64Value, nanos: 0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 88f4ba9b..0952891f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1225,7 +1225,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                 title = "" //"\u{00A0}"
+             }
+             if title.isEmpty {
+-                if case let .user(user) = peer, let phone = user.phone {
++                if case let .user(user) = peer, let phone = user.phone, !(ModSettings.hidePhoneNumber && user.id == self.context.account.peerId) {
+                     title = formatPhoneNumber(context: self.context, number: phone)
+                 } else if let addressName = peer.addressName {
+                     title = "@\(addressName)"
+@@ -1239,12 +1239,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
+             
+             if self.isSettings, case let .user(user) = peer {
+-                var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
++                var subtitle = ModSettings.hidePhoneNumber ? "" : formatPhoneNumber(context: self.context, number: user.phone ?? "")
+                 
+                 if let mainUsername = user.addressName, !mainUsername.isEmpty {
+-                    subtitle = "\(subtitle) • @\(mainUsername)"
++                    subtitle = subtitle.isEmpty ? "@\(mainUsername)" : "\(subtitle) • @\(mainUsername)"
+                 }
+-                subtitleStringText = subtitle
++                subtitleStringText = subtitle.isEmpty ? " " : subtitle
+                 subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
+                 smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                 
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index 34f23770..05d9203e 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -173,7 +173,7 @@ func infoItems(
+             ))
+         }
+         
+-        if let phone = user.phone {
++        if let phone = user.phone, !(ModSettings.hidePhoneNumber && user.id == context.account.peerId) {
+             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+             let label: String
+             if formattedPhone.hasPrefix("+888 ") {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 4dec7fe4..269fe347 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -2081,7 +2081,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+                     return
+                 }
+                 var actions: [ContextMenuAction] = []
+-                if copyPhone, let phone = user.phone, !phone.isEmpty {
++                if copyPhone, let phone = user.phone, !phone.isEmpty, !(ModSettings.hidePhoneNumber && user.id == strongSelf.context.account.peerId) {
+                     actions.append(ContextMenuAction(content: .text(title: strongSelf.presentationData.strings.Settings_CopyPhoneNumber, accessibilityLabel: strongSelf.presentationData.strings.Settings_CopyPhoneNumber), action: { [weak self] in
+                         if let strongSelf = self {
+                             UIPasteboard.general.string = formatPhoneNumber(context: strongSelf.context, number: phone)
+@@ -7078,6 +7078,15 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+         })
+     }
+     
++    override public func viewWillAppear(_ animated: Bool) {
++        super.viewWillAppear(animated)
++        
++        // "Hide phone number" may have changed on the privacy screen.
++        if self.isSettings || self.isMyProfile {
++            self.requestLayout(transition: .immediate)
++        }
++    }
++    
+     override public func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
+         
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index 704a0132..4ce3b859 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -87,7 +87,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+             items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: "Restore Subscription", action: {
+                 interaction.openSettings(.premiumManagement)
+             }))
+-        } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer {
++        } else if settings.suggestPhoneNumberConfirmation, !ModSettings.hidePhoneNumber, case let .user(peer) = data.peer {
+             let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
+             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
+                 if case .tap = link {
+@@ -461,7 +461,7 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
+     }
+     
+     if case let .user(user) = data.peer {
+-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
++        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(ModSettings.hidePhoneNumber ? "" : (user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? "")), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+             interaction.openSettings(.phoneNumber)
+         }))
+     }
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+index b9edac32..12af4e4f 100644
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -1784,7 +1784,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+ 
+         self.mainWindow?.updateDeviceMetrics()
+         self.window?.makeKeyAndVisible()
+-        self.modKeyGate.presentIfNeeded(scene: scene, mainWindow: self.window)
++        self.modKeyGate.start(scene: scene, mainWindow: self.window)
+ 
+         for context in connectionOptions.urlContexts {
+             let url = context.url
+diff --git a/submodules/TelegramUI/Sources/ModKeyGate.swift b/submodules/TelegramUI/Sources/ModKeyGate.swift
+index 6e45c8c6..cdf4a736 100644
+--- a/submodules/TelegramUI/Sources/ModKeyGate.swift
++++ b/submodules/TelegramUI/Sources/ModKeyGate.swift
+@@ -1,52 +1,108 @@
+ import Foundation
+ import UIKit
+-import CryptoKit
+-
+-// Covers the app until the access key has been entered once on this device.
+-final class ModKeyGate {
+-    // SHA-256 of the upper-cased key. A build with another key asks again.
+-    private static let keyHash = "9560a976a16a8d14633a55c2517569be5b36d7deb1176a18689f710880eaebb9"
+-    private static let storageKey = "modAccessKeyHash"
++import TelegramCore
+ 
++// Covers the app while the device has no usable access key.
++final class ModKeyGate: NSObject {
+     private var window: UIWindow?
++    private weak var scene: UIWindowScene?
++    private weak var mainWindow: UIWindow?
++    private var timer: Foundation.Timer?
++    private var lastRefresh: Double = 0.0
++
++    // Shows the key screen when needed, now and whenever the key stops being usable.
++    func start(scene: UIWindowScene, mainWindow: UIWindow?) {
++        self.scene = scene
++        self.mainWindow = mainWindow
++        self.window?.windowScene = scene
++
++        if self.timer == nil {
++            self.timer = Foundation.Timer.scheduledTimer(timeInterval: 30.0, target: self, selector: #selector(self.tick), userInfo: nil, repeats: true)
++            NotificationCenter.default.addObserver(self, selector: #selector(self.becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
++        }
++
++        self.check()
++        self.refresh(minimumInterval: 60.0)
++    }
++
++    @objc private func tick() {
++        // While locked out, look for a connection at every tick.
++        self.refresh(minimumInterval: ModLicense.shared.isActive ? 600.0 : 25.0)
++        self.check()
++    }
++
++    @objc private func becameActive() {
++        self.refresh(minimumInterval: 60.0)
++        self.check()
++    }
+ 
+-    // Shows the key screen above `mainWindow` unless the key was already entered.
+-    func presentIfNeeded(scene: UIWindowScene, mainWindow: UIWindow?) {
+-        if UserDefaults.standard.string(forKey: ModKeyGate.storageKey) == ModKeyGate.keyHash {
++    private func refresh(minimumInterval: Double) {
++        let timestamp = CFAbsoluteTimeGetCurrent()
++        if timestamp - self.lastRefresh < minimumInterval {
++            return
++        }
++        self.lastRefresh = timestamp
++        ModLicense.shared.refresh(completion: { [weak self] in
++            self?.check()
++        })
++    }
++
++    private func check() {
++        if ModLicense.shared.isActive {
++            if let window = self.window {
++                window.isHidden = true
++                self.window = nil
++                self.mainWindow?.makeKeyAndVisible()
++            }
+             return
+         }
+         if let window = self.window {
+-            window.windowScene = scene
+-            window.makeKeyAndVisible()
++            (window.rootViewController as? ModKeyViewController)?.updateStatus()
++            return
++        }
++        guard let scene = self.scene else {
+             return
+         }
+ 
+         let window = UIWindow(windowScene: scene)
+         // Above the app's own windows, below the keyboard.
+         window.windowLevel = UIWindow.Level(rawValue: 10000.0)
+-        window.rootViewController = ModKeyViewController(submit: { [weak self, weak mainWindow] key in
+-            let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+-            let hash = SHA256.hash(data: Data(normalized.utf8)).map { String(format: "%02x", $0) }.joined()
+-            if hash != ModKeyGate.keyHash {
+-                return false
+-            }
+-            UserDefaults.standard.set(hash, forKey: ModKeyGate.storageKey)
+-            self?.window?.isHidden = true
+-            self?.window = nil
+-            mainWindow?.makeKeyAndVisible()
+-            return true
++        window.rootViewController = ModKeyViewController(submit: { [weak self] key in
++            let status = ModLicense.shared.activate(key)
++            self?.check()
++            self?.refresh(minimumInterval: 5.0)
++            return status
+         })
+         self.window = window
++        self.mainWindow?.endEditing(true)
+         window.makeKeyAndVisible()
+     }
+ }
+ 
++private func statusText(_ status: ModLicenseStatus) -> String {
++    switch status {
++    case .active, .missing:
++        return " "
++    case .invalid:
++        return "Неверный ключ"
++    case .otherDevice:
++        return "Этот ключ для другого устройства"
++    case .expired:
++        return "Срок ключа закончился"
++    case .revoked:
++        return "Ключ отозван"
++    case .needsConnection:
++        return "Подключите интернет, чтобы проверить ключ"
++    }
++}
++
+ private final class ModKeyViewController: UIViewController, UITextFieldDelegate {
+-    private let submit: (String) -> Bool
++    private let submit: (String) -> ModLicenseStatus
+     private let textField = UITextField()
+-    private let errorLabel = UILabel()
++    private let statusLabel = UILabel()
++    private var storedStatus: ModLicenseStatus?
+ 
+-    init(submit: @escaping (String) -> Bool) {
++    init(submit: @escaping (String) -> ModLicenseStatus) {
+         self.submit = submit
+ 
+         super.init(nibName: nil, bundle: nil)
+@@ -71,33 +127,53 @@ private final class ModKeyViewController: UIViewController, UITextFieldDelegate
+         self.textField.borderStyle = .roundedRect
+         self.textField.isSecureTextEntry = true
+         self.textField.autocorrectionType = .no
+-        self.textField.autocapitalizationType = .allCharacters
++        self.textField.autocapitalizationType = .none
+         self.textField.returnKeyType = .done
+         self.textField.textAlignment = .center
+         self.textField.delegate = self
+ 
+-        let button = UIButton(type: .system)
+-        button.setTitle("Войти", for: .normal)
+-        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18.0)
+-        button.addTarget(self, action: #selector(self.confirm), for: .touchUpInside)
++        let pasteButton = self.makeButton(title: "Вставить ключ из буфера", action: #selector(self.pasteKey))
++        let confirmButton = self.makeButton(title: "Войти", action: #selector(self.confirm))
++
++        self.statusLabel.font = UIFont.systemFont(ofSize: 15.0)
++        self.statusLabel.textColor = UIColor.systemRed
++        self.statusLabel.textAlignment = .center
++        self.statusLabel.numberOfLines = 0
+ 
+-        self.errorLabel.text = " "
+-        self.errorLabel.font = UIFont.systemFont(ofSize: 15.0)
+-        self.errorLabel.textColor = UIColor.systemRed
+-        self.errorLabel.textAlignment = .center
++        let deviceLabel = UILabel()
++        deviceLabel.text = "Код устройства: \(ModLicense.shared.deviceCode)"
++        deviceLabel.font = UIFont.systemFont(ofSize: 15.0)
++        deviceLabel.textColor = UIColor.secondaryLabel
++        deviceLabel.textAlignment = .center
+ 
+-        let stackView = UIStackView(arrangedSubviews: [titleLabel, self.textField, button, self.errorLabel])
++        let copyButton = self.makeButton(title: "Копировать код", action: #selector(self.copyDeviceCode))
++
++        let stackView = UIStackView(arrangedSubviews: [titleLabel, self.textField, pasteButton, confirmButton, self.statusLabel, deviceLabel, copyButton])
+         stackView.axis = .vertical
+-        stackView.spacing = 16.0
++        stackView.spacing = 14.0
+         stackView.translatesAutoresizingMaskIntoConstraints = false
+         self.view.addSubview(stackView)
+ 
+         NSLayoutConstraint.activate([
+             stackView.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor, constant: 32.0),
+             stackView.trailingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.trailingAnchor, constant: -32.0),
+-            stackView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 120.0),
++            stackView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor, constant: 60.0),
+             self.textField.heightAnchor.constraint(equalToConstant: 44.0)
+         ])
++
++        self.updateStatus()
++    }
++
++    // Says why the stored key stopped working. A message about a key just typed stays until that changes.
++    func updateStatus() {
++        guard self.isViewLoaded else {
++            return
++        }
++        let status = ModLicense.shared.status
++        if status != self.storedStatus {
++            self.storedStatus = status
++            self.statusLabel.text = statusText(status)
++        }
+     }
+ 
+     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+@@ -105,10 +181,27 @@ private final class ModKeyViewController: UIViewController, UITextFieldDelegate
+         return false
+     }
+ 
++    private func makeButton(title: String, action: Selector) -> UIButton {
++        let button = UIButton(type: .system)
++        button.setTitle(title, for: .normal)
++        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 17.0)
++        button.addTarget(self, action: action, for: .touchUpInside)
++        return button
++    }
++
++    @objc private func pasteKey() {
++        self.textField.text = UIPasteboard.general.string
++        self.confirm()
++    }
++
++    @objc private func copyDeviceCode() {
++        UIPasteboard.general.string = ModLicense.shared.deviceCode
++        self.statusLabel.text = "Код скопирован"
++    }
++
+     @objc private func confirm() {
+-        if !self.submit(self.textField.text ?? "") {
+-            self.errorLabel.text = "Неверный ключ"
+-            self.textField.text = ""
+-        }
++        let status = self.submit(self.textField.text ?? "")
++        self.statusLabel.text = statusText(status)
++        self.textField.text = ""
+     }
+ }
