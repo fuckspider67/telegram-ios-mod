@@ -81,11 +81,32 @@ jobs:
           echo 'build --//Telegram:disableExtensions' >> .bazelrc
 
       - name: Restore build cache
+        id: restore
         uses: actions/cache/restore@v6
         with:
           path: ~/bazel-cache
           key: bazel-intel-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: bazel-intel-
+
+      # The runner's network sometimes drops in the middle of the download: try once more.
+      - name: Restore build cache again
+        if: steps.restore.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/bazel-cache
+          key: bazel-intel-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bazel-intel-
+
+      - name: Wait for the network
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -sS --max-time 10 -o /dev/null https://github.com && curl -sS --max-time 10 -o /dev/null https://static.crates.io/; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The runner has no network."
+          exit 1
 
       - name: Build
         timeout-minutes: 320
@@ -122,8 +143,14 @@ jobs:
           cp bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/Telegram.ipa"
 
       # Saved even when the build fails or times out, so the next run continues where this one stopped.
-      - name: Save build cache
+      # A run that stopped before building anything must not replace a full cache with an empty one.
+      - name: Measure build cache
+        id: size
         if: always()
+        run: echo "megabytes=$(du -sm "$HOME/bazel-cache" 2>/dev/null | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Save build cache
+        if: always() && steps.size.outputs.megabytes > 1000
         uses: actions/cache/save@v6
         with:
           path: ~/bazel-cache
