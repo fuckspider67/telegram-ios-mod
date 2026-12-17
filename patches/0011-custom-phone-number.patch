@@ -1,0 +1,359 @@
+diff --git a/submodules/PhoneNumberFormat/Sources/PhoneNumbers.swift b/submodules/PhoneNumberFormat/Sources/PhoneNumbers.swift
+index 468652c8..0b75ad90 100644
+--- a/submodules/PhoneNumberFormat/Sources/PhoneNumbers.swift
++++ b/submodules/PhoneNumberFormat/Sources/PhoneNumbers.swift
+@@ -31,6 +31,9 @@ public func formatPhoneNumber(_ string: String) -> String {
+ public func formatPhoneNumber(context: AccountContext, number: String) -> String {
+     if let pattern = lookupPatternByNumber(number, configuration: context.currentCountriesConfiguration.with { $0 }) {
+         return "+\(formatPhoneNumberToMask(number, mask: pattern))"
++    } else if number.hasPrefix("888") {
++        // Anonymous numbers, in case the list of countries has no pattern for them.
++        return "+\(formatPhoneNumberToMask(number, mask: "XXX XXXX XXXX"))"
+     } else {
+         do {
+             let number = try phoneNumberUtil.parse("+" + number, defaultRegion: nil)
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/CustomPhoneNumberEditor.swift b/submodules/SettingsUI/Sources/Privacy and Security/CustomPhoneNumberEditor.swift
+new file mode 100644
+index 00000000..711a0fb5
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/CustomPhoneNumberEditor.swift	
+@@ -0,0 +1,51 @@
++import Foundation
++import UIKit
++import TelegramCore
++import AccountContext
++import PhoneNumberFormat
++
++// The digits of a number that can be shown, or nil if it is too short, too long or has no country's code.
++private func customPhoneDigits(context: AccountContext, text: String) -> String? {
++    let digits = text.filter({ "0123456789".contains($0) })
++    if digits.count < 7 || digits.count > 15 {
++        return nil
++    }
++    let configuration = context.currentCountriesConfiguration.with({ $0 })
++    // +888 numbers are anonymous numbers, which belong to no country.
++    if !digits.hasPrefix("888") && !configuration.countriesByPrefix.isEmpty && lookupCountryIdByNumber(digits, configuration: configuration) == nil {
++        return nil
++    }
++    return digits
++}
++
++// Edits the phone number shown in the account's own profile on this device only.
++func presentCustomPhoneNumberEditor(context: AccountContext, rootViewController: UIViewController, completion: @escaping () -> Void) {
++    let alert = UIAlertController(title: "Свой номер", message: "С «+» и кодом страны, например +888 0123 4567, +7 999 123 45 67 или +380 67 123 45 67. Виден только на этом телефоне.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "+888 0123 4567"
++        textField.keyboardType = .phonePad
++        if let number = ModSettings.customPhoneNumber {
++            textField.text = formatPhoneNumber(context: context, number: number)
++        }
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Вернуть настоящий", style: .destructive, handler: { _ in
++        ModSettings.customPhoneNumber = nil
++        completion()
++    }))
++    alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert, weak rootViewController] _ in
++        let text = alert?.textFields?.first?.text ?? ""
++        if text.isEmpty {
++            ModSettings.customPhoneNumber = nil
++            completion()
++        } else if let digits = customPhoneDigits(context: context, text: text) {
++            ModSettings.customPhoneNumber = digits
++            completion()
++        } else {
++            let error = UIAlertController(title: "Номер не подходит", message: "Проверь код страны и длину: от 7 до 15 цифр.", preferredStyle: .alert)
++            error.addAction(UIAlertAction(title: "Понятно", style: .default, handler: nil))
++            rootViewController?.present(error, animated: true, completion: nil)
++        }
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index 58b8fc77..976e8b83 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -22,6 +22,7 @@ import AuthenticationServices
+ import ChatTimerScreen
+ import PasskeysScreen
+ import ContextUI
++import PhoneNumberFormat
+ 
+ private final class PrivacyAndSecurityControllerArguments {
+     let account: Account
+@@ -49,9 +50,10 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openMessagePrivacy: () -> Void
+     let openGiftsPrivacy: () -> Void
+     let openLocalBalance: () -> Void
++    let openCustomPhoneNumber: () -> Void
+     let toggleHidePhoneNumber: (Bool) -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -77,6 +79,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openMessagePrivacy = openMessagePrivacy
+         self.openGiftsPrivacy = openGiftsPrivacy
+         self.openLocalBalance = openLocalBalance
++        self.openCustomPhoneNumber = openCustomPhoneNumber
+         self.toggleHidePhoneNumber = toggleHidePhoneNumber
+     }
+ }
+@@ -110,6 +113,7 @@ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
+ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localBalance(String)
+     case hidePhoneNumber(String, Bool)
++    case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+     case phoneNumberPrivacy(PresentationTheme, String, String)
+@@ -146,7 +150,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .localBalance, .hidePhoneNumber:
++        case .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -168,6 +172,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     var stableId: Int32 {
+         switch self {
+             case .localBalance:
++                return -2
++            case .customPhoneNumber:
+                 return -1
+             case .hidePhoneNumber:
+                 return 0
+@@ -248,6 +254,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 } else {
+                     return false
+                 }
++            case let .customPhoneNumber(text, label):
++                if case .customPhoneNumber(text, label) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .hidePhoneNumber(text, value):
+                 if case .hidePhoneNumber(text, value) = rhs {
+                     return true
+@@ -466,6 +478,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stars, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openLocalBalance()
+                 })
++            case let .customPhoneNumber(text, label):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.recentCalls, title: text, label: label, sectionId: self.section, style: .blocks, action: {
++                    arguments.openCustomPhoneNumber()
++                })
+             case let .hidePhoneNumber(text, value):
+                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                     arguments.toggleHidePhoneNumber(value)
+@@ -592,6 +608,7 @@ private struct PrivacyAndSecurityControllerState: Equatable {
+     var updatingAutomaticallyArchiveAndMuteNonContacts: Bool? = nil
+     var updatingMessageAutoremoveTimeoutValue: Int32? = nil
+     var updatingOnlyAllowPremiumNonContacts: Bool? = nil
++    var customPhoneLabel: String = ""
+ }
+ 
+ private final class PrivacyAndSecurityContextReferenceContentSource: ContextReferenceContentSource {
+@@ -699,6 +716,7 @@ private func privacyAndSecurityControllerEntries(
+     var entries: [PrivacyAndSecurityEntry] = []
+     
+     entries.append(.localBalance("Локальный баланс"))
++    entries.append(.customPhoneNumber("Свой номер", state.customPhoneLabel))
+     entries.append(.hidePhoneNumber("Скрыть номер в профиле", ModSettings.hidePhoneNumber))
+     entries.append(.blockedPeers(presentationData.theme, presentationData.strings.Settings_BlockedUsers, blockedPeerCount == nil ? "" : (blockedPeerCount == 0 ? presentationData.strings.PrivacySettings_BlockedPeersEmpty : "\(blockedPeerCount!)")))
+     if activeWebsitesCount != 0 {
+@@ -904,13 +922,22 @@ public func privacyAndSecurityController(
+     let updateState: ((PrivacyAndSecurityControllerState) -> PrivacyAndSecurityControllerState) -> Void = { f in
+         statePromise.set(stateValue.modify { f($0) })
+     }
+-    
++    let updateCustomPhoneLabel: () -> Void = {
++        updateState { state in
++            var state = state
++            state.customPhoneLabel = ModSettings.customPhoneNumber.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""
++            return state
++        }
++    }
++    updateCustomPhoneLabel()
++
+     var pushControllerImpl: ((ViewController, Bool) -> Void)?
+     var replaceTopControllerImpl: ((ViewController) -> Void)?
+     var presentControllerImpl: ((ViewController) -> Void)?
+     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
+     var getNavigationControllerImpl: (() -> NavigationController?)?
+     var openLocalBalanceImpl: (() -> Void)?
++    var openCustomPhoneNumberImpl: (() -> Void)?
+     var findAccountTimeoutReferenceNode: (() -> ItemListDisclosureItemNode?)?
+     
+     let actionsDisposable = DisposableSet()
+@@ -1596,6 +1623,8 @@ public func privacyAndSecurityController(
+         }))
+     }, openLocalBalance: {
+         openLocalBalanceImpl?()
++    }, openCustomPhoneNumber: {
++        openCustomPhoneNumberImpl?()
+     }, toggleHidePhoneNumber: { value in
+         ModSettings.hidePhoneNumber = value
+     })
+@@ -1691,6 +1720,11 @@ public func privacyAndSecurityController(
+             presentLocalBalanceEditor(context: context, rootViewController: rootViewController)
+         }
+     }
++    openCustomPhoneNumberImpl = { [weak controller] in
++        if let rootViewController = controller?.view.window?.rootViewController {
++            presentCustomPhoneNumberEditor(context: context, rootViewController: rootViewController, completion: updateCustomPhoneLabel)
++        }
++    }
+     pushControllerImpl = { [weak controller] c, animated in
+         (controller?.navigationController as? NavigationController)?.pushViewController(c, animated: animated)
+     }
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index 4fc6048c..1eee6d54 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -29,6 +29,27 @@ public enum ModSettings {
+             UserDefaults.standard.set(newValue, forKey: self.hidePhoneNumberKey)
+         }
+     }
++
++    private static let customPhoneNumberKey = "modCustomPhoneNumber"
++
++    /// The number, as digits starting with the country code, that is shown in place of the account's own one, or nil.
++    public static var customPhoneNumber: String? {
++        get {
++            return UserDefaults.standard.string(forKey: self.customPhoneNumberKey)
++        }
++        set {
++            UserDefaults.standard.set(newValue, forKey: self.customPhoneNumberKey)
++        }
++    }
++
++    /// The number to show for the account's own profile: none while it is hidden, otherwise the custom one
++    /// when it is set, otherwise `phone`.
++    public static func ownPhoneNumber(_ phone: String?) -> String? {
++        if self.hidePhoneNumber {
++            return nil
++        }
++        return self.customPhoneNumber ?? phone
++    }
+ }
+ 
+ /// The signed access key of this build. Keys are made by the owner's key manager, which keeps the private key,
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 0952891f..f3e0641c 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1225,7 +1225,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                 title = "" //"\u{00A0}"
+             }
+             if title.isEmpty {
+-                if case let .user(user) = peer, let phone = user.phone, !(ModSettings.hidePhoneNumber && user.id == self.context.account.peerId) {
++                if case let .user(user) = peer, let phone = (user.id == self.context.account.peerId ? ModSettings.ownPhoneNumber(user.phone) : user.phone) {
+                     title = formatPhoneNumber(context: self.context, number: phone)
+                 } else if let addressName = peer.addressName {
+                     title = "@\(addressName)"
+@@ -1239,7 +1239,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
+             
+             if self.isSettings, case let .user(user) = peer {
+-                var subtitle = ModSettings.hidePhoneNumber ? "" : formatPhoneNumber(context: self.context, number: user.phone ?? "")
++                var subtitle = ModSettings.ownPhoneNumber(user.phone).flatMap({ formatPhoneNumber(context: self.context, number: $0) }) ?? ""
+                 
+                 if let mainUsername = user.addressName, !mainUsername.isEmpty {
+                     subtitle = subtitle.isEmpty ? "@\(mainUsername)" : "\(subtitle) • @\(mainUsername)"
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index 05d9203e..3546ba4a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -173,7 +173,7 @@ func infoItems(
+             ))
+         }
+         
+-        if let phone = user.phone, !(ModSettings.hidePhoneNumber && user.id == context.account.peerId) {
++        if let phone = (user.id == context.account.peerId ? ModSettings.ownPhoneNumber(user.phone) : user.phone) {
+             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+             let label: String
+             if formattedPhone.hasPrefix("+888 ") {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 269fe347..b6ba452d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -2081,7 +2081,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+                     return
+                 }
+                 var actions: [ContextMenuAction] = []
+-                if copyPhone, let phone = user.phone, !phone.isEmpty, !(ModSettings.hidePhoneNumber && user.id == strongSelf.context.account.peerId) {
++                if copyPhone, let phone = (user.id == strongSelf.context.account.peerId ? ModSettings.ownPhoneNumber(user.phone) : user.phone), !phone.isEmpty {
+                     actions.append(ContextMenuAction(content: .text(title: strongSelf.presentationData.strings.Settings_CopyPhoneNumber, accessibilityLabel: strongSelf.presentationData.strings.Settings_CopyPhoneNumber), action: { [weak self] in
+                         if let strongSelf = self {
+                             UIPasteboard.general.string = formatPhoneNumber(context: strongSelf.context, number: phone)
+@@ -7081,7 +7081,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+     override public func viewWillAppear(_ animated: Bool) {
+         super.viewWillAppear(animated)
+         
+-        // "Hide phone number" may have changed on the privacy screen.
++        // The shown phone number may have changed on the privacy screen.
+         if self.isSettings || self.isMyProfile {
+             self.requestLayout(transition: .immediate)
+         }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
+index c2789561..1b21ca91 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
+@@ -16,7 +16,9 @@ extension PeerInfoScreenNode {
+         }
+         
+         let formattedPhoneNumber = formatPhoneNumber(context: self.context, number: value)
+-        if gesture == nil, formattedPhoneNumber.hasPrefix("+888") {
++        // Telegram and Fragment know nothing about a custom number, so there is nothing to ask them about it.
++        let isCustomNumber = self.peerId == self.context.account.peerId && value == ModSettings.customPhoneNumber
++        if gesture == nil, formattedPhoneNumber.hasPrefix("+888"), !isCustomNumber {
+             let collectibleInfo = Promise<CollectibleItemInfoScreenInitialData?>()
+             collectibleInfo.set(self.context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: self.context, peerId: self.peerId, subject: .phoneNumber(value)))
+             
+@@ -84,7 +86,8 @@ extension PeerInfoScreenNode {
+             var isAnonymousNumber = false
+             var items: [ContextMenuItem] = []
+             
+-            if strongSelf.isMyProfile {
++            // "Change number" would change the real one.
++            if strongSelf.isMyProfile && !isCustomNumber {
+                 items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.MyProfile_PhoneActionEdit, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, _ in
+                     c?.dismiss {
+                         guard let self else {
+@@ -147,7 +150,7 @@ extension PeerInfoScreenNode {
+                 )
+             }
+             var actions = ContextController.Items(content: .list(items))
+-            if isAnonymousNumber && !accountIsFromUS {
++            if isAnonymousNumber && !accountIsFromUS && !isCustomNumber {
+                 let collectibleInfo = Promise<CollectibleItemInfoScreenInitialData?>()
+                 collectibleInfo.set(strongSelf.context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: strongSelf.context, peerId: strongSelf.peerId, subject: .phoneNumber(value)))
+                 
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index 4ce3b859..2ea7d976 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -87,7 +87,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+             items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: "Restore Subscription", action: {
+                 interaction.openSettings(.premiumManagement)
+             }))
+-        } else if settings.suggestPhoneNumberConfirmation, !ModSettings.hidePhoneNumber, case let .user(peer) = data.peer {
++        } else if settings.suggestPhoneNumberConfirmation, !ModSettings.hidePhoneNumber, ModSettings.customPhoneNumber == nil, case let .user(peer) = data.peer {
+             let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
+             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
+                 if case .tap = link {
+@@ -461,7 +461,7 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
+     }
+     
+     if case let .user(user) = data.peer {
+-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(ModSettings.hidePhoneNumber ? "" : (user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? "")), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
++        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(ModSettings.ownPhoneNumber(user.phone).flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+             interaction.openSettings(.phoneNumber)
+         }))
+     }

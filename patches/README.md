@@ -10,3 +10,4 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - `0008-signed-keys-hide-phone.patch`: replaces the fixed key with signed keys that can expire, be tied to a device and be revoked; adds "Hide phone number" to "Privacy and Security".
 - `0009-share-local-gifts.patch`: users of the mod see each other's local gifts, passed through the owner's own server; the server's address is read from `keys/server.txt`.
 - `0010-faster-gift-sync.patch`: the app asks the gift server every three seconds instead of every thirty.
+- `0011-custom-phone-number.patch`: "Свой номер" in "Privacy and Security" shows a chosen number, +888 included, in the account's own profile on this device.
