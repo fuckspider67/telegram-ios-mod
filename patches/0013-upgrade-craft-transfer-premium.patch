@@ -1,0 +1,849 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index 976e8b83..a952a5c1 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -52,8 +52,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openLocalBalance: () -> Void
+     let openCustomPhoneNumber: () -> Void
+     let toggleHidePhoneNumber: (Bool) -> Void
++    let toggleLocalPremium: (Bool) -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -81,6 +82,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openLocalBalance = openLocalBalance
+         self.openCustomPhoneNumber = openCustomPhoneNumber
+         self.toggleHidePhoneNumber = toggleHidePhoneNumber
++        self.toggleLocalPremium = toggleLocalPremium
+     }
+ }
+ 
+@@ -113,6 +115,7 @@ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
+ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localBalance(String)
+     case hidePhoneNumber(String, Bool)
++    case localPremium(String, Bool)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+@@ -150,7 +153,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -171,6 +174,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .localPremium:
++                return -3
+             case .localBalance:
+                 return -2
+             case .customPhoneNumber:
+@@ -248,6 +253,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
+         switch lhs {
++            case let .localPremium(text, value):
++                if case .localPremium(text, value) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .localBalance(text):
+                 if case .localBalance(text) = rhs {
+                     return true
+@@ -482,6 +493,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.recentCalls, title: text, label: label, sectionId: self.section, style: .blocks, action: {
+                     arguments.openCustomPhoneNumber()
+                 })
++            case let .localPremium(text, value):
++                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
++                    arguments.toggleLocalPremium(value)
++                })
+             case let .hidePhoneNumber(text, value):
+                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                     arguments.toggleHidePhoneNumber(value)
+@@ -715,6 +730,8 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
++    
+     entries.append(.localBalance("Локальный баланс"))
+     entries.append(.customPhoneNumber("Свой номер", state.customPhoneLabel))
+     entries.append(.hidePhoneNumber("Скрыть номер в профиле", ModSettings.hidePhoneNumber))
+@@ -1627,6 +1644,11 @@ public func privacyAndSecurityController(
+         openCustomPhoneNumberImpl?()
+     }, toggleHidePhoneNumber: { value in
+         ModSettings.hidePhoneNumber = value
++    }, toggleLocalPremium: { value in
++        ModSettings.setLocalPremium(value, peerId: context.account.peerId)
++
++        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++        presentControllerImpl?(textAlertController(context: context, title: "Локальный Premium", text: "Закрой Telegram полностью и открой снова, чтобы изменения применились везде.\n\nРаботает только то, что выполняется на телефоне: значки приложения, оформление, премиум-разделы. То, что проверяет сервер (файлы 4 ГБ, расшифровка голосовых, увеличенные лимиты), не заработает.", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index c3441b53..7c78a248 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ import CryptoKit
+ import Security
++import Postbox
+ import SwiftSignalKit
+ 
+ /// Why the mod can or cannot be used right now.
+@@ -52,6 +53,40 @@ public enum ModSettings {
+         return self.customPhoneNumber ?? ""
+     }
+ 
++    private static let localPremiumKey = "modLocalPremium"
++    private static let localPremiumLock = NSLock()
++    private static var localPremiumLicense: (checked: CFAbsoluteTime, active: Bool)?
++
++    /// Whether this device treats the account as having Telegram Premium. Telegram's servers do not know about it.
++    public static func hasLocalPremium(peerId: EnginePeer.Id) -> Bool {
++        guard let accounts = UserDefaults.standard.stringArray(forKey: self.localPremiumKey), accounts.contains("\(peerId.toInt64())") else {
++            return false
++        }
++        // Asked for on every look at the account's peer, so the key is not verified each time.
++        self.localPremiumLock.lock()
++        defer {
++            self.localPremiumLock.unlock()
++        }
++        let now = CFAbsoluteTimeGetCurrent()
++        if let cached = self.localPremiumLicense, now - cached.checked < 30.0 {
++            return cached.active
++        }
++        let active = ModLicense.shared.isActive
++        self.localPremiumLicense = (now, active)
++        return active
++    }
++
++    /// Turns the local Premium of an account on or off.
++    public static func setLocalPremium(_ value: Bool, peerId: EnginePeer.Id) {
++        var accounts = Set(UserDefaults.standard.stringArray(forKey: self.localPremiumKey) ?? [])
++        if value {
++            accounts.insert("\(peerId.toInt64())")
++        } else {
++            accounts.remove("\(peerId.toInt64())")
++        }
++        UserDefaults.standard.set(Array(accounts), forKey: self.localPremiumKey)
++    }
++
+     /// The number to show for the account's own profile: none while it is hidden, otherwise the custom one
+     /// when it is set, otherwise `phone`.
+     public static func ownPhoneNumber(_ phone: String?) -> String? {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+new file mode 100644
+index 00000000..08692d9e
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -0,0 +1,356 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// Upgrading and crafting local gifts. A collectible made here does not exist on Telegram's servers: its models,
++// patterns and backdrops are the official ones, and its slug says which of them it has, so that another user of
++// the mod can build the same collectible from the slug alone (see ModGiftSync.swift).
++
++// What passing a local collectible on costs, taken from the balance this device shows.
++let localTransferStars: Int64 = 25
++// The share each collectible adds to the chance of a successful craft.
++let localCraftChancePermille: Int32 = 250
++
++private let localMintedPrefix = "m_"
++
++extension ProfileGiftsContext.State.StarGift {
++    // What the mod lets the account do with a local gift. `own` is for a gift in the account's own profile.
++    func withLocalActions(own: Bool, ownerId: EnginePeer.Id) -> ProfileGiftsContext.State.StarGift {
++        var gift = self.gift
++        var canUpgrade = false
++        var transferStars: Int64?
++        var canCraftAt: Int32?
++        switch self.gift {
++        case let .generic(genericGift):
++            canUpgrade = own && genericGift.upgradeStars != nil
++        case let .unique(uniqueGift):
++            if uniqueGift.craftChancePermille == nil {
++                gift = .unique(uniqueGift.withLocalOwner(ownerId))
++            }
++            if own {
++                transferStars = localTransferStars
++                canCraftAt = 0
++            }
++        }
++        return ProfileGiftsContext.State.StarGift(gift: gift, reference: self.reference, fromPeer: self.fromPeer, date: self.date, text: self.text, entities: self.entities, nameHidden: self.nameHidden, savedToProfile: self.savedToProfile, pinnedToTop: self.pinnedToTop, convertStars: self.convertStars, canUpgrade: canUpgrade, canExportDate: nil, upgradeStars: self.upgradeStars, transferStars: transferStars, canTransferDate: nil, canResaleDate: nil, collectionIds: self.collectionIds, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: self.number, isRefunded: false, canCraftAt: canCraftAt)
++    }
++}
++
++/// Whether the collectible with this slug is a local one in the account's own profile.
++public func isOwnLocalUniqueStarGift(accountPeerId: EnginePeer.Id, slug: String) -> Bool {
++    return LocalGiftStore.items(accountPeerId: accountPeerId, peerId: accountPeerId).contains(where: { item in
++        if case let .unique(uniqueGift) = item.gift.gift {
++            return uniqueGift.slug == slug
++        }
++        return false
++    })
++}
++
++// The local collectibles that can be crafted with a gift of the type `giftId`.
++func localCraftStarGifts(accountPeerId: EnginePeer.Id, giftId: Int64) -> [ProfileGiftsContext.State.StarGift] {
++    return LocalGiftStore.items(accountPeerId: accountPeerId, peerId: accountPeerId).compactMap { item -> ProfileGiftsContext.State.StarGift? in
++        if case let .unique(uniqueGift) = item.gift.gift, uniqueGift.giftId == giftId {
++            return item.gift
++        }
++        return nil
++    }
++}
++
++private func localAttributeWeight(_ attribute: StarGift.UniqueGift.Attribute) -> Int {
++    let rarity: StarGift.UniqueGift.Attribute.Rarity
++    switch attribute {
++    case let .model(_, _, value, _):
++        rarity = value
++    case let .pattern(_, _, value):
++        rarity = value
++    case let .backdrop(_, _, _, _, _, _, value):
++        rarity = value
++    case .originalInfo:
++        return 0
++    }
++    switch rarity {
++    case let .permille(value):
++        return max(1, Int(value))
++    case .uncommon:
++        return 100
++    case .rare:
++        return 40
++    case .epic:
++        return 15
++    case .legendary:
++        return 5
++    }
++}
++
++// A random attribute, rarer ones coming up less often.
++private func localRandomAttribute(_ attributes: [StarGift.UniqueGift.Attribute]) -> StarGift.UniqueGift.Attribute? {
++    let total = attributes.reduce(0, { $0 + localAttributeWeight($1) })
++    guard total > 0 else {
++        return nil
++    }
++    var value = Int.random(in: 0 ..< total)
++    for attribute in attributes {
++        let weight = localAttributeWeight(attribute)
++        if value < weight {
++            return attribute
++        }
++        value -= weight
++    }
++    return attributes.last
++}
++
++private func localModelFileId(_ attribute: StarGift.UniqueGift.Attribute) -> Int64? {
++    if case let .model(_, file, _, _) = attribute {
++        return file.fileId.id
++    }
++    return nil
++}
++
++private func localPatternFileId(_ attribute: StarGift.UniqueGift.Attribute) -> Int64? {
++    if case let .pattern(_, file, _) = attribute {
++        return file.fileId.id
++    }
++    return nil
++}
++
++private func localBackdropId(_ attribute: StarGift.UniqueGift.Attribute) -> Int32? {
++    if case let .backdrop(_, id, _, _, _, _, _) = attribute {
++        return id
++    }
++    return nil
++}
++
++private func localIsCraftedModel(_ attribute: StarGift.UniqueGift.Attribute) -> Bool {
++    if case let .model(_, _, _, crafted) = attribute {
++        return crafted
++    }
++    return false
++}
++
++private func localMintedGift(gift: StarGift.Gift, model: StarGift.UniqueGift.Attribute, pattern: StarGift.UniqueGift.Attribute, backdrop: StarGift.UniqueGift.Attribute, number: Int32, ownerId: EnginePeer.Id, originalInfo: StarGift.UniqueGift.Attribute?) -> StarGift.UniqueGift? {
++    guard let modelId = localModelFileId(model), let patternId = localPatternFileId(pattern), let backdropId = localBackdropId(backdrop) else {
++        return nil
++    }
++    let slug = "\(localMintedPrefix)\(gift.id)_\(modelId)_\(patternId)_\(backdropId)_\(number)"
++
++    // The same collectible gets the same id on every device.
++    var hash: UInt64 = 14695981039346656037
++    for byte in slug.utf8 {
++        hash = (hash ^ UInt64(byte)) &* 1099511628211
++    }
++
++    var attributes: [StarGift.UniqueGift.Attribute] = [model, pattern, backdrop]
++    if let originalInfo {
++        attributes.append(originalInfo)
++    }
++    let total = max(number, gift.availability?.total ?? 500000)
++    return StarGift.UniqueGift(id: Int64(bitPattern: hash), giftId: gift.id, title: gift.title ?? "Gift", number: number, slug: slug, owner: .peerId(ownerId), attributes: attributes, availability: StarGift.UniqueGift.Availability(issued: total, total: total), giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: gift.releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: localCraftChancePermille)
++}
++
++private func localCatalogGift(postbox: Postbox, giftId: Int64) -> Signal<StarGift.Gift?, NoError> {
++    return _internal_cachedStarGifts(postbox: postbox)
++    |> take(1)
++    |> map { list -> StarGift.Gift? in
++        for item in list?.items ?? [] {
++            if case let .generic(gift) = item, gift.id == giftId {
++                return gift
++            }
++        }
++        return nil
++    }
++}
++
++private func localUpgradeAttributes(postbox: Postbox, network: Network, giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute], NoError> {
++    return _internal_getStarGiftUpgradeAttributes(postbox: postbox, network: network, giftId: giftId)
++    |> take(1)
++    |> map { attributes in
++        return attributes ?? []
++    }
++}
++
++func isLocalMintedSlug(_ slug: String) -> Bool {
++    return slug.hasPrefix(localMintedPrefix)
++}
++
++// The collectible another user of the mod upgraded or crafted, built from its slug.
++func resolveLocalMintedStarGift(slug: String, ownerId: EnginePeer.Id, postbox: Postbox, network: Network) -> Signal<StarGift?, NoError> {
++    let parts = slug.split(separator: "_").map(String.init)
++    guard parts.count == 6, let giftId = Int64(parts[1]), let modelId = Int64(parts[2]), let patternId = Int64(parts[3]), let backdropId = Int32(parts[4]), let number = Int32(parts[5]), number > 0 else {
++        return .single(nil)
++    }
++    return combineLatest(
++        localCatalogGift(postbox: postbox, giftId: giftId),
++        localUpgradeAttributes(postbox: postbox, network: network, giftId: giftId)
++    )
++    |> take(1)
++    |> map { gift, attributes -> StarGift? in
++        guard let gift else {
++            return nil
++        }
++        guard let model = attributes.first(where: { localModelFileId($0) == modelId }), let pattern = attributes.first(where: { localPatternFileId($0) == patternId }), let backdrop = attributes.first(where: { localBackdropId($0) == backdropId }) else {
++            return nil
++        }
++        return localMintedGift(gift: gift, model: model, pattern: pattern, backdrop: backdrop, number: number, ownerId: ownerId, originalInfo: nil).map { StarGift.unique($0) }
++    }
++}
++
++// Marks the service message of an upgraded gift, so that it leads to the collectible instead of offering to upgrade.
++private func markLocalGiftMessageUpgraded(transaction: Transaction, messageId: MessageId, upgradeMessageId: MessageId) {
++    let linkedId: Int32? = upgradeMessageId.peerId == messageId.peerId && upgradeMessageId.id < 1_000_000_000 ? upgradeMessageId.id : nil
++    transaction.updateMessage(messageId, update: { currentMessage in
++        guard let action = currentMessage.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGift(gift, convertStars, text, entities, nameHidden, savedToProfile, converted, _, canUpgrade, upgradeStars, isRefunded, isPrepaidUpgrade, _, peerId, senderId, savedId, prepaidUpgradeHash, giftMessageId, upgradeSeparate, isAuctionAcquired, toPeerId, number) = action.action else {
++            return .skip
++        }
++        let updated = TelegramMediaAction(action: .starGift(gift: gift, convertStars: convertStars, text: text, entities: entities, nameHidden: nameHidden, savedToProfile: savedToProfile, converted: converted, upgraded: true, canUpgrade: canUpgrade, upgradeStars: upgradeStars, isRefunded: isRefunded, isPrepaidUpgrade: isPrepaidUpgrade, upgradeMessageId: linkedId, peerId: peerId, senderId: senderId, savedId: savedId, prepaidUpgradeHash: prepaidUpgradeHash, giftMessageId: giftMessageId, upgradeSeparate: upgradeSeparate, isAuctionAcquired: isAuctionAcquired, toPeerId: toPeerId, number: number))
++        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: nil, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: currentMessage.attributes, media: [updated]))
++    })
++}
++
++// Turns a gift in the account's own profile into a collectible.
++func _internal_upgradeLocalStarGift(account: Account, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
++    guard ModLicense.shared.isActive else {
++        return .fail(.generic)
++    }
++    let accountPeerId = account.peerId
++    guard let item = LocalGiftStore.items(accountPeerId: accountPeerId, peerId: accountPeerId).first(where: { $0.gift.reference == reference }), case let .generic(gift) = item.gift.gift else {
++        return .fail(.alreadyUpgraded)
++    }
++
++    return localUpgradeAttributes(postbox: account.postbox, network: account.network, giftId: gift.id)
++    |> castError(UpgradeStarGiftError.self)
++    |> mapToSignal { attributes -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> in
++        let models = attributes.filter { localModelFileId($0) != nil && !localIsCraftedModel($0) }
++        guard let model = localRandomAttribute(models), let pattern = localRandomAttribute(attributes.filter({ localPatternFileId($0) != nil })), let backdrop = localRandomAttribute(attributes.filter({ localBackdropId($0) != nil })) else {
++            return .fail(.generic)
++        }
++
++        var senderId: EnginePeer.Id? = accountPeerId
++        if let fromPeerId = item.fromPeerId {
++            senderId = fromPeerId == 0 ? nil : EnginePeer.Id(fromPeerId)
++        }
++        var originalInfo: StarGift.UniqueGift.Attribute?
++        if keepOriginalInfo {
++            originalInfo = .originalInfo(senderPeerId: senderId, recipientPeerId: accountPeerId, date: item.gift.date, text: item.gift.text, entities: item.gift.entities)
++        }
++
++        let total = max(1, gift.availability?.total ?? 500000)
++        guard let uniqueGift = localMintedGift(gift: gift, model: model, pattern: pattern, backdrop: backdrop, number: Int32.random(in: 1 ... total), ownerId: accountPeerId, originalInfo: originalInfo) else {
++            return .fail(.generic)
++        }
++        let timestamp = Int32(Date().timeIntervalSince1970)
++
++        return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift in
++            let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: true, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: item.gift.nameHidden)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: senderId ?? accountPeerId, timestamp: timestamp, action: action)
++            if case let .message(previousId) = reference {
++                markLocalGiftMessageUpgraded(transaction: transaction, messageId: previousId, upgradeMessageId: messageId)
++            }
++
++            let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: item.gift.date, text: item.gift.text, entities: item.gift.entities, nameHidden: item.gift.nameHidden)
++            .withSavedToProfile(item.gift.savedToProfile)
++            .withPinnedToTop(item.gift.pinnedToTop)
++            // A new record for the server: it is told to forget the gift and to keep the collectible.
++            LocalGiftStore.update(accountPeerId: accountPeerId) { items in
++                if let index = items.firstIndex(where: { $0.gift.reference == reference }) {
++                    items[index] = LocalGiftItem(peerId: items[index].peerId, gift: profileGift, fromPeerId: items[index].fromPeerId)
++                }
++            }
++            // An upgrade paid by the sender costs nothing now.
++            if item.gift.upgradeStars == nil, let price = gift.upgradeStars {
++                spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars))
++            }
++            return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
++        }
++        |> castError(UpgradeStarGiftError.self)
++    }
++}
++
++// Whether crafting with this reference has to happen on this device.
++func isLocalCraftReference(accountPeerId: EnginePeer.Id, reference: StarGiftReference) -> Bool {
++    if reference.isLocal {
++        return true
++    }
++    if case let .slug(slug) = reference {
++        return isOwnLocalUniqueStarGift(accountPeerId: accountPeerId, slug: slug)
++    }
++    return false
++}
++
++// Uses up to four local collectibles of one type for a chance to get one with a crafted model.
++func _internal_craftLocalStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
++    guard ModLicense.shared.isActive else {
++        return .fail(.generic)
++    }
++    let accountPeerId = account.peerId
++    let owned = LocalGiftStore.items(accountPeerId: accountPeerId, peerId: accountPeerId)
++
++    var used: [StarGiftReference] = []
++    var gifts: [StarGift.UniqueGift] = []
++    for reference in references {
++        let found = owned.first(where: { item in
++            if case let .unique(uniqueGift) = item.gift.gift {
++                if case let .slug(slug) = reference {
++                    return uniqueGift.slug == slug
++                }
++                return item.gift.reference == reference
++            }
++            return false
++        })
++        // A real collectible among them is never touched: nothing happens at all.
++        guard let found, let itemReference = found.gift.reference, case let .unique(uniqueGift) = found.gift.gift, !used.contains(itemReference) else {
++            return .fail(.unavailable)
++        }
++        used.append(itemReference)
++        gifts.append(uniqueGift)
++    }
++    guard let main = gifts.first, gifts.count <= 4, gifts.allSatisfy({ $0.giftId == main.giftId }) else {
++        return .fail(.unavailable)
++    }
++
++    return combineLatest(
++        localCatalogGift(postbox: account.postbox, giftId: main.giftId),
++        localUpgradeAttributes(postbox: account.postbox, network: account.network, giftId: main.giftId)
++    )
++    |> take(1)
++    |> castError(CraftStarGiftError.self)
++    |> mapToSignal { gift, attributes -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
++        let chance = gifts.reduce(0, { $0 + Int($1.craftChancePermille ?? localCraftChancePermille) })
++        if Int.random(in: 0 ..< 1000) >= chance {
++            for reference in used {
++                LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
++            }
++            return .fail(.craftFailed)
++        }
++
++        var models = attributes.filter { localIsCraftedModel($0) }
++        if models.isEmpty {
++            models = attributes.filter { localModelFileId($0) != nil }
++        }
++        // The result keeps the pattern and the backdrop of the first collectible.
++        guard let gift, let model = localRandomAttribute(models), let pattern = main.attributes.first(where: { localPatternFileId($0) != nil }), let backdrop = main.attributes.first(where: { localBackdropId($0) != nil }) else {
++            return .fail(.generic)
++        }
++        let total = max(1, gift.availability?.total ?? 500000)
++        guard let uniqueGift = localMintedGift(gift: gift, model: model, pattern: pattern, backdrop: backdrop, number: Int32.random(in: 1 ... total), ownerId: accountPeerId, originalInfo: nil) else {
++            return .fail(.generic)
++        }
++        let timestamp = Int32(Date().timeIntervalSince1970)
++
++        return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift in
++            let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: true, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
++            let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
++            LocalGiftStore.update(accountPeerId: accountPeerId) { items in
++                items.removeAll(where: { item in
++                    if let reference = item.gift.reference {
++                        return used.contains(reference)
++                    }
++                    return false
++                })
++                items.append(LocalGiftItem(peerId: accountPeerId.toInt64(), gift: profileGift))
++            }
++            return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
++        }
++        |> castError(CraftStarGiftError.self)
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+index 3f744283..56555d6c 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -104,7 +104,11 @@ final class LocalGiftStore {
+         guard ModLicense.shared.isActive else {
+             return []
+         }
+-        return self.allItems(accountPeerId: accountPeerId).filter({ $0.peerId == peerId.toInt64() })
++        return self.allItems(accountPeerId: accountPeerId).filter({ $0.peerId == peerId.toInt64() }).map { item -> LocalGiftItem in
++            var item = item
++            item.gift = item.gift.withLocalActions(own: peerId == accountPeerId, ownerId: peerId)
++            return item
++        }
+     }
+ 
+     private static func deletedIds(accountPeerId: EnginePeer.Id) -> Set<String> {
+@@ -188,7 +192,7 @@ final class LocalGiftStore {
+             guard result.ops.count < limit, let remoteId = item.remoteId, let arrangement = arrangements[remoteId] else {
+                 continue
+             }
+-            if item.fromPeerId == nil && item.uploaded != true {
++            if (item.fromPeerId == nil || item.peerId == accountPeerId.toInt64()) && item.uploaded != true {
+                 var op = ModGiftOp(op: "put", id: remoteId)
+                 op.to = "\(item.peerId)"
+                 switch item.gift.gift {
+@@ -382,7 +386,7 @@ final class LocalGiftStore {
+ extension StarGift.UniqueGift {
+     // The same collectible, owned by `peerId` and not listed for sale.
+     func withLocalOwner(_ peerId: EnginePeer.Id) -> StarGift.UniqueGift {
+-        return StarGift.UniqueGift(id: self.id, giftId: self.giftId, title: self.title, number: self.number, slug: self.slug, owner: .peerId(peerId), attributes: self.attributes, availability: self.availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: self.releasedBy, valueAmount: self.valueAmount, valueCurrency: self.valueCurrency, valueUsdAmount: self.valueUsdAmount, flags: self.flags, themePeerId: self.themePeerId, peerColor: self.peerColor, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
++        return StarGift.UniqueGift(id: self.id, giftId: self.giftId, title: self.title, number: self.number, slug: self.slug, owner: .peerId(peerId), attributes: self.attributes, availability: self.availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: self.releasedBy, valueAmount: self.valueAmount, valueCurrency: self.valueCurrency, valueUsdAmount: self.valueUsdAmount, flags: self.flags, themePeerId: self.themePeerId, peerColor: self.peerColor, hostPeerId: nil, minOfferStars: nil, craftChancePermille: self.craftChancePermille ?? localCraftChancePermille)
+     }
+ }
+ 
+@@ -402,7 +406,7 @@ func addLocalGiftMessage(transaction: Transaction, accountPeerId: EnginePeer.Id,
+ }
+ 
+ // Takes the price from the balance this device shows.
+-private func spendLocalBalance(account: Account, amount: CurrencyAmount) {
++func spendLocalBalance(account: Account, amount: CurrencyAmount) {
+     Queue.mainQueue().async {
+         let context = amount.currency == .ton ? account.stateManager.tonContext : account.stateManager.starsContext
+         guard let context, let balance = context.currentState?.balance else {
+@@ -412,16 +416,16 @@ private func spendLocalBalance(account: Account, amount: CurrencyAmount) {
+     }
+ }
+ 
+-func localProfileGift(gift: StarGift, messageId: MessageId, timestamp: Int32, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> ProfileGiftsContext.State.StarGift {
+-    return ProfileGiftsContext.State.StarGift(gift: gift, reference: .message(messageId: messageId), fromPeer: nil, date: timestamp, text: text, entities: entities, nameHidden: nameHidden, savedToProfile: true, pinnedToTop: false, convertStars: nil, canUpgrade: false, canExportDate: nil, upgradeStars: nil, transferStars: nil, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
++func localProfileGift(gift: StarGift, messageId: MessageId, timestamp: Int32, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool, prepaidUpgradeStars: Int64? = nil) -> ProfileGiftsContext.State.StarGift {
++    return ProfileGiftsContext.State.StarGift(gift: gift, reference: .message(messageId: messageId), fromPeer: nil, date: timestamp, text: text, entities: entities, nameHidden: nameHidden, savedToProfile: true, pinnedToTop: false, convertStars: nil, canUpgrade: false, canExportDate: nil, upgradeStars: prepaidUpgradeStars, transferStars: nil, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
+ }
+ 
+ func genericGiftAction(gift: StarGift.Gift, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> TelegramMediaActionType {
+     return .starGift(gift: .generic(gift), convertStars: nil, text: text, entities: entities, nameHidden: nameHidden, savedToProfile: true, converted: false, upgraded: false, canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: nil, senderId: nil, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: nil, number: nil)
+ }
+ 
+-func uniqueGiftAction(gift: StarGift.UniqueGift, isTransferred: Bool, resaleAmount: CurrencyAmount?, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> TelegramMediaActionType {
+-    return .starGiftUnique(gift: .unique(gift), isUpgrade: false, isTransferred: isTransferred, savedToProfile: true, canExportDate: nil, transferStars: nil, isRefunded: false, isPrepaidUpgrade: false, peerId: nil, senderId: nil, savedId: nil, resaleAmount: resaleAmount, canTransferDate: nil, canResaleDate: nil, dropOriginalDetailsStars: nil, assigned: false, fromOffer: false, canCraftAt: nil, isCrafted: false, text: text, entities: entities, nameHidden: nameHidden)
++func uniqueGiftAction(gift: StarGift.UniqueGift, isUpgrade: Bool = false, isTransferred: Bool, own: Bool, resaleAmount: CurrencyAmount?, text: String?, entities: [MessageTextEntity]?, nameHidden: Bool) -> TelegramMediaActionType {
++    return .starGiftUnique(gift: .unique(gift), isUpgrade: isUpgrade, isTransferred: isTransferred, savedToProfile: true, canExportDate: nil, transferStars: own ? localTransferStars : nil, isRefunded: false, isPrepaidUpgrade: false, peerId: nil, senderId: nil, savedId: nil, resaleAmount: resaleAmount, canTransferDate: nil, canResaleDate: nil, dropOriginalDetailsStars: nil, assigned: false, fromOffer: false, canCraftAt: own ? 0 : nil, isCrafted: false, text: text, entities: entities, nameHidden: nameHidden)
+ }
+ 
+ // A gift from the catalogue.
+@@ -454,7 +458,7 @@ func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId
+         return account.postbox.transaction { transaction -> SendBotPaymentResult in
+             let action = genericGiftAction(gift: gift, text: giftText, entities: entities, nameHidden: hideName)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+-            LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName))
++            LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName, prepaidUpgradeStars: includeUpgrade ? gift.upgradeStars : nil))
+             spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars))
+             return .done(receiptMessageId: nil, subscriptionPeerId: nil, uniqueStarGift: nil)
+         }
+@@ -478,7 +482,7 @@ func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePe
+ 
+         return account.postbox.transaction { transaction -> Void in
+             let ownedGift = uniqueGift.withLocalOwner(peerId)
+-            let action = uniqueGiftAction(gift: ownedGift, isTransferred: false, resaleAmount: finalPrice, text: giftText, entities: entities, nameHidden: hideName)
++            let action = uniqueGiftAction(gift: ownedGift, isTransferred: false, own: peerId == account.peerId, resaleAmount: finalPrice, text: giftText, entities: entities, nameHidden: hideName)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+             LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName))
+             if let finalPrice {
+@@ -499,16 +503,17 @@ func _internal_transferLocalStarGift(account: Account, reference: StarGiftRefere
+         guard let item = LocalGiftStore.items(accountPeerId: account.peerId).first(where: { $0.gift.reference == reference }), case let .unique(uniqueGift) = item.gift.gift else {
+             return
+         }
+-        // Somebody else's gift in a third profile is not ours to pass on.
+-        if item.fromPeerId != nil && item.peerId != account.peerId.toInt64() {
++        // Only what stands in the account's own profile is its to pass on.
++        if item.peerId != account.peerId.toInt64() {
+             return
+         }
+         let timestamp = Int32(Date().timeIntervalSince1970)
+         let ownedGift = uniqueGift.withLocalOwner(peerId)
+-        let action = uniqueGiftAction(gift: ownedGift, isTransferred: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
++        let action = uniqueGiftAction(gift: ownedGift, isTransferred: true, own: peerId == account.peerId, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
+         let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+         LocalGiftStore.remove(accountPeerId: account.peerId, reference: reference)
+         LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false))
++        spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: localTransferStars, nanos: 0), currency: .stars))
+     }
+     |> castError(TransferStarGiftError.self)
+     |> ignoreValues
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index 626c8400..39ac0193 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -253,6 +253,9 @@ private func resolveModGift(record: ModGiftRecord, ownerId: EnginePeer.Id, postb
+             return nil
+         }
+     }
++    if isLocalMintedSlug(record.ref) {
++        return resolveLocalMintedStarGift(slug: record.ref, ownerId: ownerId, postbox: postbox, network: network)
++    }
+     return network.request(Api.functions.payments.getUniqueStarGift(slug: record.ref))
+     |> map(Optional.init)
+     |> `catch` { _ -> Signal<Api.payments.UniqueStarGift?, NoError> in
+@@ -354,7 +357,7 @@ private func applyModGiftProfile(_ profile: ModGiftProfile, peerId: EnginePeer.I
+                     case let .generic(genericGift):
+                         action = genericGiftAction(gift: genericGift, text: record.text, entities: entities, nameHidden: record.hidden)
+                     case let .unique(uniqueGift):
+-                        action = uniqueGiftAction(gift: uniqueGift, isTransferred: false, resaleAmount: nil, text: record.text, entities: entities, nameHidden: record.hidden)
++                        action = uniqueGiftAction(gift: uniqueGift, isTransferred: false, own: true, resaleAmount: nil, text: record.text, entities: entities, nameHidden: record.hidden)
+                     }
+                     messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: senderId, timestamp: record.date, action: action, incoming: true)
+                 } else {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+index 9a112806..697e59a9 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+@@ -1625,6 +1625,9 @@ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: Star
+ }
+ 
+ func _internal_upgradeStarGift(account: Account, formId: Int64?, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
++    if reference.isLocal {
++        return _internal_upgradeLocalStarGift(account: account, reference: reference, keepOriginalInfo: keepOriginalInfo)
++    }
+     let signal: Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>
+     if let formId {
+         let source: BotPaymentInvoiceSource = .starGiftUpgrade(keepOriginalInfo: keepOriginalInfo, reference: reference)
+@@ -2460,6 +2463,8 @@ private final class ProfileGiftsContextImpl {
+     }
+     
+     func insertStarGifts(gifts: [ProfileGiftsContext.State.StarGift], afterPinned: Bool = false) {
++        // Local gifts are added to the list from the device, see mergedGifts.
++        let gifts = gifts.filter { !($0.reference?.isLocal ?? false) }
+         if afterPinned {
+             var added = false
+             for index in 0 ..< self.gifts.count {
+@@ -3341,6 +3346,7 @@ private final class CraftGiftsContextImpl {
+     private let queue: Queue
+     private let account: Account
+     private let giftId: Int64
++    private let local: Bool
+ 
+     private let disposable = MetaDisposable()
+     private let craftDisposable = MetaDisposable()
+@@ -3360,12 +3366,14 @@ private final class CraftGiftsContextImpl {
+         queue: Queue,
+         account: Account,
+         giftId: Int64,
+-        limit: Int32
++        limit: Int32,
++        local: Bool
+     ) {
+         self.queue = queue
+         self.account = account
+         self.giftId = giftId
+         self.limit = limit
++        self.local = local
+ 
+         self.loadMore()
+     }
+@@ -3406,6 +3414,14 @@ private final class CraftGiftsContextImpl {
+             return
+         }
+ 
++        if self.local {
++            self.gifts = localCraftStarGifts(accountPeerId: accountPeerId, giftId: giftId)
++            self.count = Int32(self.gifts.count)
++            self.dataState = .ready(canLoadMore: false, nextOffset: nil)
++            self.pushState()
++            return
++        }
++
+         self.dataState = .loading
+         self.pushState()
+ 
+@@ -3490,13 +3506,14 @@ public final class CraftGiftsContext {
+     public init(
+         account: Account,
+         giftId: Int64,
+-        limit: Int32 = 36
++        limit: Int32 = 36,
++        local: Bool = false
+     ) {
+         self.giftId = giftId
+ 
+         let queue = self.queue
+         self.impl = QueueLocalObject(queue: queue, generate: {
+-            return CraftGiftsContextImpl(queue: queue, account: account, giftId: giftId, limit: limit)
++            return CraftGiftsContextImpl(queue: queue, account: account, giftId: giftId, limit: limit, local: local)
+         })
+     }
+ 
+@@ -3551,6 +3568,9 @@ public enum CraftStarGiftError {
+ }
+ 
+ func _internal_craftStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
++    if references.contains(where: { isLocalCraftReference(accountPeerId: account.peerId, reference: $0) }) {
++        return _internal_craftLocalStarGift(account: account, references: references)
++    }
+     return account.postbox.transaction { transaction -> [Api.InputSavedStarGift] in
+         return references.compactMap { $0.apiStarGiftReference(transaction: transaction) }
+     }
+@@ -4515,8 +4535,12 @@ final class CachedStartGiftUpgradeAttributes: Codable {
+ }
+ 
+ func _internal_getStarGiftUpgradeAttributes(account: Account, giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute]?, NoError> {
+-    return account.postbox.transaction { transaction in
+-        let remote = account.network.request(Api.functions.payments.getStarGiftUpgradeAttributes(giftId: giftId))
++    return _internal_getStarGiftUpgradeAttributes(postbox: account.postbox, network: account.network, giftId: giftId)
++}
++
++func _internal_getStarGiftUpgradeAttributes(postbox: Postbox, network: Network, giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute]?, NoError> {
++    return postbox.transaction { transaction in
++        let remote = network.request(Api.functions.payments.getStarGiftUpgradeAttributes(giftId: giftId))
+         |> map(Optional.init)
+         |> `catch` { _ -> Signal<Api.payments.StarGiftUpgradeAttributes?, NoError> in
+             return .single(nil)
+@@ -4529,7 +4553,7 @@ func _internal_getStarGiftUpgradeAttributes(account: Account, giftId: Int64) ->
+             case let .starGiftUpgradeAttributes(starGiftUpgradeAttributesData):
+                 let apiAttributes = starGiftUpgradeAttributesData.attributes
+                 let attributes = apiAttributes.compactMap { StarGift.UniqueGift.Attribute(apiAttribute: $0) }
+-                return account.postbox.transaction { transaction in
++                return postbox.transaction { transaction in
+                     if !attributes.isEmpty {
+                         if let entry = CodableEntry(CachedStartGiftUpgradeAttributes(attributes: attributes)) {
+                             transaction.putItemCacheEntry(id: giftUpgradesId(giftId: giftId), entry: entry)
+diff --git a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+index 26cebdb4..e7facf72 100644
+--- a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
++++ b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+@@ -227,7 +227,7 @@ public extension Peer {
+     var isPremium: Bool {
+         switch self {
+         case let user as TelegramUser:
+-            return user.flags.contains(.isPremium)
++            return user.flags.contains(.isPremium) || ModSettings.hasLocalPremium(peerId: user.id)
+         default:
+             return false
+         }
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
+index 88eaaf81..a5320c42 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
+@@ -1986,7 +1986,7 @@ public class GiftCraftScreen: ViewControllerComponentContainer {
+     ) {
+         self.profileGiftsContext = profileGiftsContext
+         
+-        let craftContext = CraftGiftsContext(account: context.account, giftId: gift.giftId)
++        let craftContext = CraftGiftsContext(account: context.account, giftId: gift.giftId, local: isOwnLocalUniqueStarGift(accountPeerId: context.account.peerId, slug: gift.slug))
+         super.init(
+             context: context,
+             component: SheetContainerComponent(
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+index 0aaa81ee..3f01169e 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+@@ -560,7 +560,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+                     if let releasedBy = gift.releasedBy {
+                         peerIds.append(releasedBy)
+                     }
+-                    if arguments.canUpgrade || arguments.upgradeStars != nil || arguments.prepaidUpgradeHash != nil {
++                    if arguments.canUpgrade || arguments.upgradeStars != nil || arguments.prepaidUpgradeHash != nil || (arguments.reference?.isLocal == true && gift.upgradeStars != nil) {
+                         self.upgradePreviewDisposable.add((context.engine.payments.starGiftUpgradePreview(giftId: gift.id)
+                         |> deliverOnMainQueue).start(next: { [weak self] upgradePreview in
+                             guard let self, let upgradePreview else {
+@@ -2159,7 +2159,8 @@ private final class GiftViewSheetContent: CombinedComponent {
+         }
+         
+         private func fetchUpgradeForm() {
+-            guard let reference = self.subject.arguments?.reference else {
++            // A local gift is upgraded on this device, so there is no payment form to ask for.
++            guard let reference = self.subject.arguments?.reference, !reference.isLocal else {
+                 return
+             }
+             self.upgradeForm = nil
+@@ -2518,7 +2519,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+                         }
+                     }
+                     
+-                    self.subject = .profileGift(peerId, result)
++                    self.subject = .profileGift(result.reference?.isLocal == true ? self.context.account.peerId : peerId, result)
+                     self.updated(transition: .spring(duration: 0.4))
+                     
+                     Queue.mainQueue().after(2.5) {
+@@ -2557,6 +2558,8 @@ private final class GiftViewSheetContent: CombinedComponent {
+             
+             if let upgradeStars = arguments.upgradeStars, upgradeStars > 0 {
+                 proceed(nil)
++            } else if arguments.reference?.isLocal == true {
++                proceed(nil)
+             } else if let upgradeForm = self.upgradeForm, let price = upgradeForm.invoice.prices.first?.amount {
+                 if starsState.balance < StarsAmount(value: price, nanos: 0) {
+                     let _ = (self.starsTopUpOptionsPromise.get()
+@@ -5578,6 +5581,9 @@ private final class GiftViewSheetContent: CombinedComponent {
+                 } else if let upgradeStars = state.effectiveUpgradePrice?.stars {
+                     let priceString = presentationStringsFormattedNumber(Int32(clamping: upgradeStars), environment.dateTimeFormat.groupingSeparator)
+                     upgradeString = strings.Gift_Upgrade_GiftUpgrade(" # \(priceString)").string
++                } else if subject.arguments?.reference?.isLocal == true, let upgradeStars = state.starGiftsMap[giftId]?.upgradeStars {
++                    let priceString = presentationStringsFormattedNumber(Int32(clamping: upgradeStars), environment.dateTimeFormat.groupingSeparator)
++                    upgradeString = strings.Gift_Upgrade_UpgradeFor(" # \(priceString)").string
+                 } else if let upgradeForm = state.upgradeForm, let upgradeStars = upgradeForm.invoice.prices.first?.amount {
+                     let priceString = presentationStringsFormattedNumber(Int32(clamping: upgradeStars), environment.dateTimeFormat.groupingSeparator)
+                     upgradeString = strings.Gift_Upgrade_UpgradeFor(" # \(priceString)").string
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+index 478b8afa..704c37eb 100644
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -3498,7 +3498,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+         }
+         
+         presentTransferAlertImpl = { [weak controller] peer in
+-            guard let controller, case let .starGiftTransfer(_, _, gift, transferStars, _, _) = source else {
++            guard let controller, case let .starGiftTransfer(_, reference, gift, transferStars, _, _) = source else {
+                 return
+             }
+             controller.view.window?.endEditing(true)
+@@ -3598,7 +3598,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                         }
+                     }
+                     
+-                    if transferStars > 0, let starsContext = context.starsContext, let starsState = starsContext.currentState {
++                    // A local collectible is paid for from the local balance, so a real top-up is never opened for it.
++                    if transferStars > 0, !reference.isLocal, let starsContext = context.starsContext, let starsState = starsContext.currentState {
+                         if starsState.balance < StarsAmount(value: transferStars, nanos: 0) {
+                             let _ = (optionsPromise.get()
+                             |> filter { $0 != nil }
