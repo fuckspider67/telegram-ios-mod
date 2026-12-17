@@ -1,0 +1,767 @@
+diff --git a/submodules/AccountContext/Sources/AccountContext.swift b/submodules/AccountContext/Sources/AccountContext.swift
+index 2911a669..7867a794 100644
+--- a/submodules/AccountContext/Sources/AccountContext.swift
++++ b/submodules/AccountContext/Sources/AccountContext.swift
+@@ -1563,6 +1563,7 @@ public protocol SharedAccountContext: AnyObject {
+     func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?) -> ViewController
+     func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController
+     func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController
++    func makeModGiftCatalogScreen(context: AccountContext) -> ViewController?
+     func makePremiumPrivacyControllerController(context: AccountContext, subject: PremiumPrivacySubject, peerId: EnginePeer.Id) -> ViewController
+     func makePremiumBoostLevelsController(context: AccountContext, peerId: EnginePeer.Id, subject: BoostSubject, boostStatus: ChannelBoostStatus, myBoostStatus: MyBoostStatus, forceDark: Bool, openStats: (() -> Void)?) -> ViewController
+     func makeStickerPackScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, mainStickerPack: StickerPackReference, stickerPacks: [StickerPackReference], loadedStickerPacks: [LoadedStickerPack], actionTitle: String?, isEditing: Bool, expandIfNeeded: Bool, parentNavigationController: NavigationController?, sendSticker: ((FileMediaReference, UIView?, CGRect?) -> Bool)?, actionPerformed: (([StickerPackScreenActionResult]) -> Void)?) -> ViewController
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index 28123f54..a3337b88 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -55,8 +55,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let toggleLocalPremium: (Bool) -> Void
+     let openGhostMode: () -> Void
+     let openModExtras: () -> Void
++    let openModCatalog: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -87,6 +88,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.toggleLocalPremium = toggleLocalPremium
+         self.openGhostMode = openGhostMode
+         self.openModExtras = openModExtras
++        self.openModCatalog = openModCatalog
+     }
+ }
+ 
+@@ -122,6 +124,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localPremium(String, Bool)
+     case ghostMode(String)
+     case modExtras(String)
++    case modCatalog(String)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+@@ -159,7 +162,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .modExtras, .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .modCatalog, .modExtras, .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -180,6 +183,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .modCatalog:
++                return -6
+             case .modExtras:
+                 return -5
+             case .ghostMode:
+@@ -263,6 +268,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
+         switch lhs {
++            case let .modCatalog(text):
++                if case .modCatalog(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .modExtras(text):
+                 if case .modExtras(text) = rhs {
+                     return true
+@@ -515,6 +526,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.recentCalls, title: text, label: label, sectionId: self.section, style: .blocks, action: {
+                     arguments.openCustomPhoneNumber()
+                 })
++            case let .modCatalog(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openModCatalog()
++                })
+             case let .modExtras(text):
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openModExtras()
+@@ -760,6 +775,7 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    entries.append(.modCatalog("Каталог подарков"))
+     entries.append(.modExtras("Функции мода"))
+     entries.append(.ghostMode("Режим призрака"))
+     entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
+@@ -1685,6 +1701,10 @@ public func privacyAndSecurityController(
+         pushControllerImpl?(ghostModeController(context: context), true)
+     }, openModExtras: {
+         pushControllerImpl?(modExtrasController(context: context), true)
++    }, openModCatalog: {
++        if let controller = context.sharedContext.makeModGiftCatalogScreen(context: context) {
++            pushControllerImpl?(controller, true)
++        }
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index c4b7fff5..a920b050 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -2,9 +2,9 @@ import Foundation
+ import Postbox
+ import SwiftSignalKit
+ 
+-// The look of the account's own profile chosen without Telegram Premium: a worn collectible or status, and the
+-// colors. It is written over the account's stored user, never sent to the server, and what the server last said
+-// is kept so that it can be put back.
++// The look of a profile chosen without Telegram Premium: a worn collectible or status, and the colors. It is
++// written over the stored user, never sent to Telegram, and what Telegram last said is kept so that it can be
++// put back. Other users of the mod learn the account's choice from the gift server (see ModGiftSync.swift).
+ 
+ private struct ModColor: Codable, Equatable {
+     var preset: Int32?
+@@ -61,15 +61,24 @@ private struct ModColors: Codable, Equatable {
+     }
+ }
+ 
+-// What was chosen for one account, next to what the server has. A nil field is not replaced.
++// What an account lets other users of the mod see.
++private struct ModPublicLook: Codable, Equatable {
++    var premium: Bool?
++    var status: ModStatus?
++    var colors: ModColors?
++}
++
++// What was chosen for one user, next to what the server has. A nil field is not replaced.
+ private struct ModAppearanceState: Codable, Equatable {
+     var status: ModStatus?
+     var serverStatus: ModStatus?
+     var colors: ModColors?
+     var serverColors: ModColors?
++    // Only for another user of the mod: whether they show a local Premium.
++    var premium: Bool?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil
++        return self.status == nil && self.colors == nil && self.premium != true
+     }
+ }
+ 
+@@ -80,31 +89,62 @@ final class ModAppearance {
+         return "modAppearance.\(peerId.toInt64())"
+     }
+ 
+-    private static func state(peerId: PeerId) -> ModAppearanceState? {
+-        guard let data = UserDefaults.standard.data(forKey: self.key(peerId: peerId)) else {
++    private static func sharedKey(peerId: PeerId) -> String {
++        return "modSharedLook.\(peerId.toInt64())"
++    }
++
++    private static func load(key: String) -> ModAppearanceState? {
++        guard let data = UserDefaults.standard.data(forKey: key) else {
+             return nil
+         }
+         return try? JSONDecoder().decode(ModAppearanceState.self, from: data)
+     }
+ 
+-    private static func save(_ state: ModAppearanceState, peerId: PeerId) {
++    private static func store(_ state: ModAppearanceState, key: String) {
+         if state.isEmpty {
+-            UserDefaults.standard.removeObject(forKey: self.key(peerId: peerId))
++            UserDefaults.standard.removeObject(forKey: key)
+         } else if let data = try? JSONEncoder().encode(state) {
+-            UserDefaults.standard.set(data, forKey: self.key(peerId: peerId))
++            UserDefaults.standard.set(data, forKey: key)
+         }
+     }
+ 
++    private static func state(peerId: PeerId) -> ModAppearanceState? {
++        return self.load(key: self.key(peerId: peerId))
++    }
++
++    private static func save(_ state: ModAppearanceState, peerId: PeerId) {
++        self.store(state, key: self.key(peerId: peerId))
++    }
++
+     // The user as it is stored: with what was chosen on this device over what the server says.
+     static func apply(to user: TelegramUser) -> TelegramUser {
+         self.lock.lock()
+         defer {
+             self.lock.unlock()
+         }
+-        guard var state = self.state(peerId: user.id), ModLicense.shared.isActive else {
++        var user = user
++        // The account's own choice comes before what was read about it from the server.
++        var key = self.key(peerId: user.id)
++        var loaded = self.load(key: key)
++        if loaded == nil {
++            key = self.sharedKey(peerId: user.id)
++            loaded = self.load(key: key)
++        }
++        let active = loaded != nil && ModLicense.shared.isActive
++        if active && loaded?.premium == true {
++            if !user.flags.contains(.isModPremium) {
++                var flags = user.flags
++                flags.insert(.isModPremium)
++                user = user.withUpdatedFlags(flags)
++            }
++        } else if user.flags.contains(.isModPremium) {
++            var flags = user.flags
++            flags.remove(.isModPremium)
++            user = user.withUpdatedFlags(flags)
++        }
++        guard var state = loaded, active else {
+             return user
+         }
+-        var user = user
+         if let status = state.status {
+             // A value that differs from the chosen one came from the server.
+             if user.emojiStatus != status.status {
+@@ -119,10 +159,74 @@ final class ModAppearance {
+             }
+             user = colors.applied(to: user)
+         }
+-        self.save(state, peerId: user.id)
++        self.store(state, key: key)
+         return user
+     }
+ 
++    // What the server is told to show other users of the mod; an empty text takes it away.
++    static func publicLook(peerId: PeerId) -> String {
++        self.lock.lock()
++        let state = self.state(peerId: peerId)
++        self.lock.unlock()
++
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors)
++        if ModSettings.hasLocalPremium(peerId: peerId) {
++            look.premium = true
++        }
++        if look == ModPublicLook() {
++            return ""
++        }
++        let encoder = JSONEncoder()
++        // The same choice is always the same text, so that the server writes it only when it changes.
++        encoder.outputFormatting = .sortedKeys
++        guard let data = try? encoder.encode(look), let text = String(data: data, encoding: .utf8) else {
++            return ""
++        }
++        return text
++    }
++
++    // Takes in what another user of the mod shows, as last read from the server; nil takes it away.
++    static func setSharedLook(transaction: Transaction, peerId: PeerId, look text: String?) {
++        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return
++        }
++        let look = text.flatMap({ try? JSONDecoder().decode(ModPublicLook.self, from: Data($0.utf8)) }) ?? ModPublicLook()
++
++        self.lock.lock()
++        let key = self.sharedKey(peerId: peerId)
++        var state = self.load(key: key) ?? ModAppearanceState()
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors {
++            self.lock.unlock()
++            return
++        }
++        var updatedUser = user
++        // What is no longer chosen goes back to what Telegram has.
++        if state.status != nil && look.status == nil {
++            updatedUser = updatedUser.withUpdatedEmojiStatus(state.serverStatus?.status)
++            state.serverStatus = nil
++        } else if state.status == nil && look.status != nil {
++            state.serverStatus = ModStatus(status: updatedUser.emojiStatus)
++        }
++        if state.colors != nil && look.colors == nil {
++            if let serverColors = state.serverColors {
++                updatedUser = serverColors.applied(to: updatedUser)
++            }
++            state.serverColors = nil
++        } else if state.colors == nil && look.colors != nil {
++            state.serverColors = ModColors(user: updatedUser)
++        }
++        state.status = look.status
++        state.colors = look.colors
++        state.premium = look.premium
++        self.store(state, key: key)
++        self.lock.unlock()
++
++        // Saving the user applies what was just stored.
++        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
++            return updated
++        })
++    }
++
+     // Whether a choice of the account's look stays on this device: the server accepts it only from Premium accounts.
+     static func isLocal(transaction: Transaction, peerId: PeerId) -> Bool {
+         guard ModLicense.shared.isActive, let user = transaction.getPeer(peerId) as? TelegramUser else {
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
+index 1ddaf148..d5353047 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
+@@ -22,6 +22,8 @@ public struct UserInfoFlags: OptionSet {
+     public static let requirePremium = UserInfoFlags(rawValue: (1 << 6))
+     public static let mutualContact = UserInfoFlags(rawValue: (1 << 7))
+     public static let requireStars = UserInfoFlags(rawValue: (1 << 8))
++    /// Set on this device only, for a user of the mod who shows a local Premium.
++    public static let isModPremium = UserInfoFlags(rawValue: (1 << 30))
+ }
+ 
+ public struct BotUserInfoFlags: OptionSet {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+index 08692d9e..520fe865 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -276,6 +276,38 @@ func isLocalCraftReference(accountPeerId: EnginePeer.Id, reference: StarGiftRefe
+     return false
+ }
+ 
++private func localMessageShowsGift(_ message: Message, slug: String) -> Bool {
++    guard let action = message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftUnique(gift, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = action.action, case let .unique(uniqueGift) = gift else {
++        return false
++    }
++    return uniqueGift.slug == slug
++}
++
++// Takes away everything that shows collectibles used up by a craft: their place in the profile, their service
++// messages in the chats and, if one of them is worn, the status.
++private func burnLocalStarGifts(transaction: Transaction, accountPeerId: EnginePeer.Id, references: [StarGiftReference], gifts: [StarGift.UniqueGift]) {
++    var messageIds: [MessageId] = []
++    for (reference, gift) in zip(references, gifts) {
++        if case let .message(messageId) = reference, reference.isLocal, let message = transaction.getMessage(messageId), localMessageShowsGift(message, slug: gift.slug) {
++            messageIds.append(messageId)
++        }
++    }
++    LocalGiftStore.update(accountPeerId: accountPeerId) { items in
++        items.removeAll(where: { item in
++            if let reference = item.gift.reference {
++                return references.contains(reference)
++            }
++            return false
++        })
++    }
++    if !messageIds.isEmpty {
++        transaction.deleteMessages(messageIds, forEachMedia: nil)
++    }
++    if let user = transaction.getPeer(accountPeerId) as? TelegramUser, case let .starGift(id, _, _, _, _, _, _, _, _)? = user.emojiStatus?.content, gifts.contains(where: { $0.id == id }) {
++        ModAppearance.clearStatus(transaction: transaction, peerId: accountPeerId)
++    }
++}
++
+ // Uses up to four local collectibles of one type for a chance to get one with a crafted model.
+ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
+     guard ModLicense.shared.isActive else {
+@@ -316,10 +348,13 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+     |> mapToSignal { gift, attributes -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+         let chance = gifts.reduce(0, { $0 + Int($1.craftChancePermille ?? localCraftChancePermille) })
+         if Int.random(in: 0 ..< 1000) >= chance {
+-            for reference in used {
+-                LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
++            return account.postbox.transaction { transaction -> Void in
++                burnLocalStarGifts(transaction: transaction, accountPeerId: accountPeerId, references: used, gifts: gifts)
++            }
++            |> castError(CraftStarGiftError.self)
++            |> mapToSignal { _ -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
++                return .fail(.craftFailed)
+             }
+-            return .fail(.craftFailed)
+         }
+ 
+         var models = attributes.filter { localIsCraftedModel($0) }
+@@ -337,16 +372,11 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+         let timestamp = Int32(Date().timeIntervalSince1970)
+ 
+         return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift in
++            burnLocalStarGifts(transaction: transaction, accountPeerId: accountPeerId, references: used, gifts: gifts)
+             let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: true, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
+             let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
+             LocalGiftStore.update(accountPeerId: accountPeerId) { items in
+-                items.removeAll(where: { item in
+-                    if let reference = item.gift.reference {
+-                        return used.contains(reference)
+-                    }
+-                    return false
+-                })
+                 items.append(LocalGiftItem(peerId: accountPeerId.toInt64(), gift: profileGift))
+             }
+             return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+index 49b1a083..30c9e44c 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -496,6 +496,39 @@ func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId
+     }
+ }
+ 
++// A gift bought for the account's own profile from the mod's catalog, to be upgraded later. Nil if it
++// cannot be bought.
++func _internal_buyModCatalogStarGift(account: Account, giftId: Int64) -> Signal<ProfileGiftsContext.State.StarGift?, NoError> {
++    guard ModLicense.shared.isActive else {
++        return .single(nil)
++    }
++    let accountPeerId = account.peerId
++    return _internal_cachedStarGifts(postbox: account.postbox)
++    |> take(1)
++    |> mapToSignal { list -> Signal<ProfileGiftsContext.State.StarGift?, NoError> in
++        var foundGift: StarGift.Gift?
++        for item in list?.items ?? [] {
++            if case let .generic(gift) = item, gift.id == giftId {
++                foundGift = gift
++                break
++            }
++        }
++        guard let gift = foundGift else {
++            return .single(nil)
++        }
++        let timestamp = Int32(Date().timeIntervalSince1970)
++
++        return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift? in
++            let action = genericGiftAction(gift: gift, text: nil, entities: nil, nameHidden: false)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
++            let profileGift = localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
++            LocalGiftStore.add(accountPeerId: accountPeerId, peerId: accountPeerId, gift: profileGift)
++            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: gift.price, nanos: 0), currency: .stars))
++            return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
++        }
++    }
++}
++
+ // A collectible listed on the official market. The listing itself is left untouched.
+ func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool, text: String?, entities: [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError> {
+     guard ModLicense.shared.isActive else {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index 39ac0193..a7181edd 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -4,7 +4,8 @@ import TelegramApi
+ import SwiftSignalKit
+ 
+ // Passes local gifts between users of the mod through the owner's server: sends what changed on this
+-// device and takes in the gifts of the account's own profile and of the profiles being looked at.
++// device and takes in the gifts of the account's own profile and of the profiles being looked at. What a
++// user shows without Telegram Premium (see ModAppearance.swift) travels the same way.
+ 
+ // The server's address is kept in the mod's repository, so that it can be set or moved without a new build.
+ private let modGiftAddressUrl = "https://raw.githubusercontent.com/fuckspider67/telegram-ios-mod/main/keys/server.txt"
+@@ -86,6 +87,9 @@ private struct ModGiftRequest: Encodable {
+     var ops: [ModGiftOp]
+     var peers: [String]
+     var number: String
++    var look: String
++    // Users to tell what they show, besides the ones in `peers`.
++    var looks: [String]
+ }
+ 
+ // Numbers other users of the mod chose to show in their profiles, as last read from the server.
+@@ -167,6 +171,7 @@ public func modSharedPhoneNumber(accountPeerId: EnginePeer.Id, peerId: EnginePee
+ 
+ private struct ModGiftResponse: Decodable {
+     var peers: [String: ModGiftProfile]
++    var looks: [String: String]?
+ }
+ 
+ final class ModGiftSync {
+@@ -378,18 +383,29 @@ private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeer
+     guard let key = ModLicense.shared.activeKey else {
+         return .complete()
+     }
+-    let username = postbox.transaction { transaction -> String? in
+-        return transaction.getPeer(accountPeerId)?.addressName
++    let local = postbox.transaction { transaction -> (String?, [EnginePeer.Id]) in
++        // People in the first chats, so that what they show appears without opening their profiles.
++        let chats = transaction.getTopChatListEntries(groupId: .root, count: 100).map({ $0.peerId }).filter({ $0.namespace == Namespaces.Peer.CloudUser })
++        return (transaction.getPeer(accountPeerId)?.addressName, chats)
+     }
+-    return combineLatest(modGiftServerUrl(), username)
++    return combineLatest(modGiftServerUrl(), local)
+     |> take(1)
+-    |> mapToSignal { url, username -> Signal<Never, NoError> in
++    |> mapToSignal { url, local -> Signal<Never, NoError> in
++        let (username, chats) = local
+         // Until the server is set up, changes stay queued on the device.
+         guard let url else {
+             return .complete()
+         }
+         let changes = LocalGiftStore.changes(accountPeerId: accountPeerId, username: username)
+-        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: ModGiftSync.peers(accountPeerId: accountPeerId).map({ "\($0.toInt64())" }), number: ModSettings.publishedPhoneNumber)
++        let peers = ModGiftSync.peers(accountPeerId: accountPeerId)
++        var asked = peers
++        var known = Set(peers)
++        for peerId in chats where asked.count < 100 {
++            if known.insert(peerId).inserted {
++                asked.append(peerId)
++            }
++        }
++        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: peers.map({ "\($0.toInt64())" }), number: ModSettings.publishedPhoneNumber, look: ModAppearance.publicLook(peerId: accountPeerId), looks: asked.dropFirst(peers.count).map({ "\($0.toInt64())" }))
+         return modGiftRequest(url: url.appendingPathComponent("sync"), key: key, body: body)
+         |> mapToSignal { response -> Signal<Never, NoError> in
+             guard let response else {
+@@ -405,6 +421,15 @@ private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeer
+                 result = result
+                 |> then(applyModGiftProfile(profile, peerId: EnginePeer.Id(value), postbox: postbox, network: network, accountPeerId: accountPeerId))
+             }
++            if let looks = response.looks {
++                result = result
++                |> then(postbox.transaction { transaction -> Void in
++                    for peerId in asked where peerId != accountPeerId {
++                        ModAppearance.setSharedLook(transaction: transaction, peerId: peerId, look: looks["\(peerId.toInt64())"])
++                    }
++                }
++                |> ignoreValues)
++            }
+             return result
+         }
+     }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
+index e0a88728..05f1eaec 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
+@@ -192,6 +192,11 @@ public extension TelegramEngine {
+             return _internal_upgradeStarGift(account: self.account, formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
+         }
+         
++        /// Buys a gift of the mod's catalog for the account's own profile with the balance of this device.
++        public func buyModCatalogStarGift(giftId: Int64) -> Signal<ProfileGiftsContext.State.StarGift?, NoError> {
++            return _internal_buyModCatalogStarGift(account: self.account, giftId: giftId)
++        }
++        
+         public func starGiftUpgradePreview(giftId: Int64) -> Signal<StarGiftUpgradePreview?, NoError> {
+             return _internal_starGiftUpgradePreview(account: self.account, giftId: giftId)
+         }
+diff --git a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+index e7facf72..76106a42 100644
+--- a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
++++ b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+@@ -227,7 +227,7 @@ public extension Peer {
+     var isPremium: Bool {
+         switch self {
+         case let user as TelegramUser:
+-            return user.flags.contains(.isPremium) || ModSettings.hasLocalPremium(peerId: user.id)
++            return user.flags.contains(.isPremium) || user.flags.contains(.isModPremium) || ModSettings.hasLocalPremium(peerId: user.id)
+         default:
+             return false
+         }
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift
+index ea52b6c5..2c7da33c 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift
+@@ -39,6 +39,8 @@ final class GiftOptionsScreenComponent: Component {
+     let premiumOptions: [CachedPremiumGiftOption]
+     let hasBirthday: Bool
+     let completion: (() -> Void)?
++    // The mod's own catalog: gifts that can be upgraded, bought for oneself on this device.
++    let isModCatalog: Bool
+     
+     init(
+         context: AccountContext,
+@@ -47,8 +49,10 @@ final class GiftOptionsScreenComponent: Component {
+         peerId: EnginePeer.Id,
+         premiumOptions: [CachedPremiumGiftOption],
+         hasBirthday: Bool,
+-        completion: (() -> Void)?
++        completion: (() -> Void)?,
++        isModCatalog: Bool
+     ) {
++        self.isModCatalog = isModCatalog
+         self.context = context
+         self.overNavigationContainer = overNavigationContainer
+         self.starsContext = starsContext
+@@ -71,6 +75,9 @@ final class GiftOptionsScreenComponent: Component {
+         if lhs.hasBirthday != rhs.hasBirthday {
+             return false
+         }
++        if lhs.isModCatalog != rhs.isModCatalog {
++            return false
++        }
+         return true
+     }
+     
+@@ -185,6 +192,14 @@ final class GiftOptionsScreenComponent: Component {
+                             }
+                             sortedGifts = updatedGifts
+                         }
++                        if self.component?.isModCatalog == true {
++                            sortedGifts = sortedGifts.filter { gift in
++                                if case let .generic(gift) = gift {
++                                    return gift.upgradeStars != nil
++                                }
++                                return false
++                            }
++                        }
+                         let filteredGifts: [StarGift] = sortedGifts.filter {
+                             switch self.starsFilter {
+                             case .all:
+@@ -308,6 +323,10 @@ final class GiftOptionsScreenComponent: Component {
+                     mainController = controller
+                 }
+                 if case let .generic(gift) = gift {
++                    if component.isModCatalog {
++                        self.buyModCatalogGift(gift, controller: mainController)
++                        return
++                    }
+                     if let lockedUntilDate = gift.lockedUntilDate, currentTime < lockedUntilDate {
+                         self.loadingGiftId = gift.id
+                         Queue.mainQueue().after(0.25) {
+@@ -506,6 +525,39 @@ final class GiftOptionsScreenComponent: Component {
+             }
+         }
+         
++        // Buys a gift for the account's own profile with the balance of this device, then opens it so that it
++        // can be upgraded.
++        private func buyModCatalogGift(_ gift: StarGift.Gift, controller: ViewController) {
++            guard let component = self.component else {
++                return
++            }
++            let context = component.context
++            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++            if let balance = self.starsState?.balance, balance < StarsAmount(value: gift.price, nanos: 0) {
++                let toast = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: "Не хватает звёзд. Измени баланс в Конфиденциальности, пункт «Локальный баланс».", timeout: nil, customUndoText: nil), action: { _ in return false })
++                controller.present(toast, in: .current)
++                return
++            }
++            var text = "Купить этот подарок за \(gift.price) ⭐?"
++            if let upgradeStars = gift.upgradeStars {
++                text += " Улучшить его потом стоит \(upgradeStars) ⭐."
++            }
++            let alertController = textAlertController(context: context, title: nil, text: text, actions: [
++                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
++                TextAlertAction(type: .defaultAction, title: "Купить", action: { [weak controller] in
++                    let _ = (context.engine.payments.buyModCatalogStarGift(giftId: gift.id)
++                    |> deliverOnMainQueue).startStandalone(next: { profileGift in
++                        guard let profileGift, let controller else {
++                            return
++                        }
++                        let giftController = GiftViewScreen(context: context, subject: .profileGift(context.account.peerId, profileGift))
++                        controller.push(giftController)
++                    })
++                })
++            ])
++            controller.present(alertController, in: .window(.root))
++        }
++        
+         private var isInAttachmentMenu: Bool {
+             if let controller = self.environment?.controller() {
+                 return type(of: controller) != GiftOptionsScreen.self
+@@ -686,11 +738,20 @@ final class GiftOptionsScreenComponent: Component {
+                             )
+                         }
+                         
++                        if component.isModCatalog {
++                            // Every gift here can be bought, so nothing marks it as sold out or for Premium.
++                            ribbon = nil
++                            outline = nil
++                            isSoldOut = false
++                        }
++                        
+                         var lockedUntilDate: Int32?
+                         let subject: GiftItemComponent.Subject
+                         switch gift {
+                         case let .generic(gift):
+-                            if gift.flags.contains(.isAuction) {
++                            if component.isModCatalog {
++                                subject = .starGift(gift: gift, price: "# \(presentationStringsFormattedNumber(Int32(gift.price), environment.dateTimeFormat.groupingSeparator))")
++                            } else if gift.flags.contains(.isAuction) {
+                                 var action = environment.strings.Gift_Options_Gift_JoinAuction
+                                 if let auctionStartDate = gift.auctionStartDate, currentTime < auctionStartDate {
+                                     action = environment.strings.Gift_Options_Gift_ViewAuction
+@@ -708,7 +769,7 @@ final class GiftOptionsScreenComponent: Component {
+                             } else {
+                                 subject = .starGift(gift: gift, price: "# \(presentationStringsFormattedNumber(Int32(gift.price), environment.dateTimeFormat.groupingSeparator))")
+                             }
+-                            lockedUntilDate = gift.lockedUntilDate
++                            lockedUntilDate = component.isModCatalog ? nil : gift.lockedUntilDate
+                         case let .unique(gift):
+                             subject = .uniqueGift(gift: gift, price: nil)
+                         }
+@@ -1292,7 +1353,9 @@ final class GiftOptionsScreenComponent: Component {
+             }
+             
+             let premiumTitleString: String
+-            if isSelfGift {
++            if component.isModCatalog {
++                premiumTitleString = "Каталог подарков"
++            } else if isSelfGift {
+                 premiumTitleString = strings.Gift_Options_GiftSelf_Title
+             } else if isChannelGift {
+                 premiumTitleString = strings.Gift_Options_GiftChannel_Title
+@@ -1327,7 +1390,9 @@ final class GiftOptionsScreenComponent: Component {
+             
+             var premiumDescriptionRawString: String
+             var isPremiumDescription = false
+-            if isSelfGift {
++            if component.isModCatalog {
++                premiumDescriptionRawString = "Купи подарок без улучшения, а потом улучши его за звёзды. Это видно только в моде."
++            } else if isSelfGift {
+                 premiumDescriptionRawString = strings.Gift_Options_GiftSelf_Text
+             } else if isChannelGift {
+                 premiumDescriptionRawString = strings.Gift_Options_GiftChannel_Text(peerName).string
+@@ -1641,7 +1706,10 @@ final class GiftOptionsScreenComponent: Component {
+                 }
+             }
+             
+-            if hasGenericGifts {
++            if component.isModCatalog {
++                // No tabs, so the top panel never grows to make room for them.
++                self.tabSelectorOrigin = 100000.0
++            } else if hasGenericGifts {
+                 var tabSelectorItems: [TabSelectorComponent.Item] = []
+                 tabSelectorItems.append(TabSelectorComponent.Item(
+                     id: AnyHashable(StarsFilter.all.rawValue),
+@@ -1967,7 +2035,8 @@ open class GiftOptionsScreen: ViewControllerComponentContainer, GiftOptionsScree
+         peerId: EnginePeer.Id,
+         premiumOptions: [CachedPremiumGiftOption],
+         hasBirthday: Bool,
+-        completion: (() -> Void)? = nil
++        completion: (() -> Void)? = nil,
++        isModCatalog: Bool = false
+     ) {
+         self.context = context
+         
+@@ -1980,7 +2049,8 @@ open class GiftOptionsScreen: ViewControllerComponentContainer, GiftOptionsScree
+             peerId: peerId,
+             premiumOptions: premiumOptions,
+             hasBirthday: hasBirthday,
+-            completion: completion
++            completion: completion,
++            isModCatalog: isModCatalog
+         ), navigationBarAppearance: .none, theme: .default, updatedPresentationData: nil)
+         
+         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Back, style: .plain, target: nil, action: nil)
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+index 4e18f264..97a00abd 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+@@ -2559,7 +2559,14 @@ private final class GiftViewSheetContent: CombinedComponent {
+             if let upgradeStars = arguments.upgradeStars, upgradeStars > 0 {
+                 proceed(nil)
+             } else if arguments.reference?.isLocal == true {
+-                proceed(nil)
++                // A local upgrade is paid with the balance of this device.
++                if case let .generic(genericGift) = arguments.gift, let price = genericGift.upgradeStars, starsState.balance < StarsAmount(value: price, nanos: 0) {
++                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
++                    let toast = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: "Не хватает звёзд. Измени баланс в Конфиденциальности, пункт «Локальный баланс».", timeout: nil, customUndoText: nil), action: { _ in return false })
++                    (self.getController() as? GiftViewScreen)?.present(toast, in: .current)
++                } else {
++                    proceed(nil)
++                }
+             } else if let upgradeForm = self.upgradeForm, let price = upgradeForm.invoice.prices.first?.amount {
+                 if starsState.balance < StarsAmount(value: price, nanos: 0) {
+                     let _ = (self.starsTopUpOptionsPromise.get()
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+index 704c37eb..6ec1ed71 100644
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -3646,6 +3646,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+         return controller
+     }
+     
++    public func makeModGiftCatalogScreen(context: AccountContext) -> ViewController? {
++        guard let starsContext = context.starsContext else {
++            return nil
++        }
++        let controller = GiftOptionsScreen(context: context, starsContext: starsContext, peerId: context.account.peerId, premiumOptions: [], hasBirthday: false, completion: nil, isModCatalog: true)
++        controller.navigationPresentation = .modal
++        return controller
++    }
++    
+     public func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController {
+         let controller = GiftStoreScreen(context: context, peerId: peerId, gift: gift)
+         return controller
