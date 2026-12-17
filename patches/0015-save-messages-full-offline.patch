@@ -1,0 +1,521 @@
+diff --git a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift b/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
+index 3596b9d8..fd609c58 100644
+--- a/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
++++ b/submodules/GalleryUI/Sources/SecretMediaPreviewController.swift
+@@ -13,6 +13,7 @@ import AppBundle
+ import LocalizedPeerData
+ import TooltipUI
+ import TelegramNotices
++import SaveToCameraRoll
+ 
+ private func galleryMediaForMedia(media: Media) -> Media? {
+     if let media = media as? TelegramMediaImage {
+@@ -550,6 +551,15 @@ public final class SecretMediaPreviewController: ViewController {
+                 }
+                 self._ready.set(ready |> map { true })
+                 self.markMessageAsConsumedDisposable.set(self.context.engine.messages.markMessageContentAsConsumedInteractively(messageId: message.id).start())
++                
++                // A copy goes to the gallery as soon as one-time media is opened, before it expires.
++                if ModSettings.isSaving(.oneTimeMedia) && message.flags.contains(.Incoming) {
++                    for media in message.media {
++                        if media is TelegramMediaImage || (media as? TelegramMediaFile)?.isVideo == true {
++                            let _ = saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message), media: media)).startStandalone()
++                        }
++                    }
++                }
+             } else {
+                 var beginTimeAndTimeout: (Double, Double, Bool)?
+                 var videoDuration: Double?
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift b/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift
+index 1fe5fae0..9a214527 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift	
+@@ -11,16 +11,19 @@ import AccountContext
+ private final class GhostModeArguments {
+     let toggleAll: (Bool) -> Void
+     let toggle: (ModGhostFeature, Bool) -> Void
++    let toggleSaving: (ModSaveFeature, Bool) -> Void
+ 
+-    init(toggleAll: @escaping (Bool) -> Void, toggle: @escaping (ModGhostFeature, Bool) -> Void) {
++    init(toggleAll: @escaping (Bool) -> Void, toggle: @escaping (ModGhostFeature, Bool) -> Void, toggleSaving: @escaping (ModSaveFeature, Bool) -> Void) {
+         self.toggleAll = toggleAll
+         self.toggle = toggle
++        self.toggleSaving = toggleSaving
+     }
+ }
+ 
+ private enum GhostModeSection: Int32 {
+     case all
+     case features
++    case saving
+ }
+ 
+ private func ghostModeTitle(_ feature: ModGhostFeature) -> String {
+@@ -35,6 +38,19 @@ private func ghostModeTitle(_ feature: ModGhostFeature) -> String {
+         return "Не показывать «печатает»"
+     case .stories:
+         return "Смотреть истории тайно"
++    case .delayedSending:
++        return "Полный офлайн"
++    }
++}
++
++private func savingTitle(_ feature: ModSaveFeature) -> String {
++    switch feature {
++    case .deletedMessages:
++        return "Удалённые сообщения"
++    case .editedMessages:
++        return "История изменений"
++    case .oneTimeMedia:
++        return "Одноразовые фото и видео"
+     }
+ }
+ 
+@@ -43,6 +59,9 @@ private enum GhostModeEntry: ItemListNodeEntry {
+     case allInfo
+     case feature(Int32, ModGhostFeature, Bool)
+     case featuresInfo
++    case savingHeader
++    case saving(Int32, ModSaveFeature, Bool)
++    case savingInfo
+ 
+     var section: ItemListSectionId {
+         switch self {
+@@ -50,6 +69,8 @@ private enum GhostModeEntry: ItemListNodeEntry {
+             return GhostModeSection.all.rawValue
+         case .feature, .featuresInfo:
+             return GhostModeSection.features.rawValue
++        case .savingHeader, .saving, .savingInfo:
++            return GhostModeSection.saving.rawValue
+         }
+     }
+ 
+@@ -63,6 +84,12 @@ private enum GhostModeEntry: ItemListNodeEntry {
+             return 2 + index
+         case .featuresInfo:
+             return 100
++        case .savingHeader:
++            return 101
++        case let .saving(index, _, _):
++            return 102 + index
++        case .savingInfo:
++            return 200
+         }
+     }
+ 
+@@ -84,7 +111,15 @@ private enum GhostModeEntry: ItemListNodeEntry {
+                 arguments.toggle(feature, value)
+             })
+         case .featuresInfo:
+-            return ItemListTextItem(presentationData: presentationData, text: .plain("Собеседники не увидят, что ты это сделал. Ответ, реакция или голос в опросе всё равно тебя выдадут. В секретных чатах прочтение отмечается как обычно, одноразовые фото и видео тоже."), sectionId: self.section)
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Собеседники не увидят, что ты это сделал. «Полный офлайн» отправляет сообщения через отложенные, поэтому они уходят примерно через 10 секунд. Реакция, голос в опросе и звонок всё равно тебя выдадут. В секретных чатах прочтение отмечается как обычно, одноразовые фото и видео тоже."), sectionId: self.section)
++        case .savingHeader:
++            return ItemListSectionHeaderItem(presentationData: presentationData, text: "СОХРАНЕНИЕ", sectionId: self.section)
++        case let .saving(_, feature, value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: savingTitle(feature), value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggleSaving(feature, value)
++            })
++        case .savingInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Удалённое остаётся в чате со значком корзины, старый текст — в меню сообщения. Одноразовые фото, видео и кружки сохраняются в «Фото» в момент открытия. Работает только с тем, что телефон успел получить. Не пересылай чужое без разрешения."), sectionId: self.section)
+         }
+     }
+ }
+@@ -99,6 +134,12 @@ private func ghostModeEntries() -> [GhostModeEntry] {
+     }
+     entries.append(.featuresInfo)
+ 
++    entries.append(.savingHeader)
++    for (index, feature) in ModSaveFeature.allCases.enumerated() {
++        entries.append(.saving(Int32(index), feature, ModSettings.saveSetting(feature)))
++    }
++    entries.append(.savingInfo)
++
+     return entries
+ }
+ 
+@@ -118,6 +159,9 @@ func ghostModeController(context: AccountContext) -> ViewController {
+     }, toggle: { feature, value in
+         ModSettings.setGhostSetting(value, feature: feature)
+         refresh()
++    }, toggleSaving: { feature, value in
++        ModSettings.setSaveSetting(value, feature: feature)
++        refresh()
+     })
+ 
+     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
+diff --git a/submodules/TelegramCore/Sources/Account/AccountManager.swift b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+index a59eefd1..ea31042b 100644
+--- a/submodules/TelegramCore/Sources/Account/AccountManager.swift
++++ b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+@@ -115,6 +115,7 @@ private var declaredEncodables: Void = {
+     declareEncodable(CloudDocumentMediaResource.self, f: { CloudDocumentMediaResource(decoder: $0) })
+     declareEncodable(TelegramMediaWebpage.self, f: { TelegramMediaWebpage(decoder: $0) })
+     declareEncodable(ViewCountMessageAttribute.self, f: { ViewCountMessageAttribute(decoder: $0) })
++    declareEncodable(ModMessageHistoryAttribute.self, f: { ModMessageHistoryAttribute(decoder: $0) })
+     declareEncodable(ForwardCountMessageAttribute.self, f: { ForwardCountMessageAttribute(decoder: $0) })
+     declareEncodable(BoostCountMessageAttribute.self, f: { BoostCountMessageAttribute(decoder: $0) })
+     declareEncodable(ParticipantRankMessageAttribute.self, f: { ParticipantRankMessageAttribute(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index 905c01c2..e3f09ed7 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -24,6 +24,15 @@ public enum ModGhostFeature: String, CaseIterable {
+     case online
+     case typing
+     case stories
++    /// Messages are sent through the server's schedule, so that sending never shows the account online.
++    case delayedSending
++}
++
++/// Something the mod keeps on this device after the sender has taken it away.
++public enum ModSaveFeature: String, CaseIterable {
++    case deletedMessages
++    case editedMessages
++    case oneTimeMedia
+ }
+ 
+ /// Display settings of the mod, kept on this device.
+@@ -96,7 +105,31 @@ public enum ModSettings {
+ 
+     /// Whether ghost mode keeps this from being reported: the switch is on and the access key is valid.
+     public static func isGhost(_ feature: ModGhostFeature) -> Bool {
+-        return self.ghostSetting(feature) && self.isLicenseActive
++        var enabled = self.ghostSetting(feature)
++        // Sending through the schedule is pointless while the app itself reports being online.
++        if feature == .online && self.ghostSetting(.delayedSending) {
++            enabled = true
++        }
++        return enabled && self.isLicenseActive
++    }
++
++    private static func saveKey(_ feature: ModSaveFeature) -> String {
++        return "modSave.\(feature.rawValue)"
++    }
++
++    /// Whether a saving switch is on.
++    public static func saveSetting(_ feature: ModSaveFeature) -> Bool {
++        return UserDefaults.standard.bool(forKey: self.saveKey(feature))
++    }
++
++    /// Turns a saving switch on or off.
++    public static func setSaveSetting(_ value: Bool, feature: ModSaveFeature) {
++        UserDefaults.standard.set(value, forKey: self.saveKey(feature))
++    }
++
++    /// Whether this is kept: the switch is on and the access key is valid.
++    public static func isSaving(_ feature: ModSaveFeature) -> Bool {
++        return self.saveSetting(feature) && self.isLicenseActive
+     }
+ 
+     private static let localPremiumKey = "modLocalPremium"
+diff --git a/submodules/TelegramCore/Sources/ModSavedMessages.swift b/submodules/TelegramCore/Sources/ModSavedMessages.swift
+new file mode 100644
+index 00000000..c68ee782
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/ModSavedMessages.swift
+@@ -0,0 +1,93 @@
++import Foundation
++import Postbox
++
++/// What the mod keeps about a message: that the server reported it deleted, and the texts it had before being edited.
++public final class ModMessageHistoryAttribute: MessageAttribute {
++    public let isDeleted: Bool
++    public let previousTexts: [String]
++    public let previousDates: [Int32]
++
++    public init(isDeleted: Bool, previousTexts: [String], previousDates: [Int32]) {
++        self.isDeleted = isDeleted
++        self.previousTexts = previousTexts
++        self.previousDates = previousDates
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.isDeleted = decoder.decodeInt32ForKey("d", orElse: 0) != 0
++        self.previousTexts = decoder.decodeStringArrayForKey("t")
++        self.previousDates = decoder.decodeInt32ArrayForKey("s")
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeInt32(self.isDeleted ? 1 : 0, forKey: "d")
++        encoder.encodeStringArray(self.previousTexts, forKey: "t")
++        encoder.encodeInt32Array(self.previousDates, forKey: "s")
++    }
++}
++
++private func modHistory(_ attributes: [MessageAttribute]) -> ModMessageHistoryAttribute? {
++    for attribute in attributes {
++        if let attribute = attribute as? ModMessageHistoryAttribute {
++            return attribute
++        }
++    }
++    return nil
++}
++
++// Marks the messages the server reports deleted instead of removing them. Returns the ids that are still to be removed.
++func modKeepDeletedMessages(transaction: Transaction, ids: [MessageId]) -> [MessageId] {
++    if !ModSettings.isSaving(.deletedMessages) {
++        return ids
++    }
++    var remaining: [MessageId] = []
++    for id in ids {
++        // Scheduled and other local messages are removed as part of normal work.
++        if id.namespace != Namespaces.Message.Cloud || transaction.getMessage(id) == nil {
++            remaining.append(id)
++            continue
++        }
++        transaction.updateMessage(id, update: { currentMessage in
++            var storeForwardInfo: StoreMessageForwardInfo?
++            if let forwardInfo = currentMessage.forwardInfo {
++                storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
++            }
++            let history = modHistory(currentMessage.attributes)
++            var attributes = currentMessage.attributes.filter({ !($0 is ModMessageHistoryAttribute) })
++            attributes.append(ModMessageHistoryAttribute(isDeleted: true, previousTexts: history?.previousTexts ?? [], previousDates: history?.previousDates ?? []))
++            var tags = currentMessage.tags
++            tags.remove(.unseenPersonalMessage)
++            tags.remove(.unseenReaction)
++            tags.remove(.unseenPollVote)
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++        })
++    }
++    return remaining
++}
++
++// The attributes of an edited message, with the text it had before added to its history.
++func modEditedMessageAttributes(previousMessage: Message, updatedText: String, updatedAttributes: [MessageAttribute]) -> [MessageAttribute] {
++    if !ModSettings.isSaving(.editedMessages) || previousMessage.id.namespace != Namespaces.Message.Cloud || !previousMessage.flags.contains(.Incoming) || previousMessage.text == updatedText {
++        return updatedAttributes
++    }
++    let history = modHistory(previousMessage.attributes)
++    var previousTexts = history?.previousTexts ?? []
++    var previousDates = history?.previousDates ?? []
++    var date = previousMessage.timestamp
++    for attribute in previousMessage.attributes {
++        if let attribute = attribute as? EditedMessageAttribute, attribute.date != 0 {
++            date = attribute.date
++        }
++    }
++    previousTexts.append(previousMessage.text)
++    previousDates.append(date)
++    // Only the latest versions are kept, so that a message edited over and over does not grow without end.
++    if previousTexts.count > 20 {
++        previousTexts.removeFirst(previousTexts.count - 20)
++        previousDates.removeFirst(max(0, previousDates.count - 20))
++    }
++
++    var attributes = updatedAttributes.filter({ !($0 is ModMessageHistoryAttribute) })
++    attributes.append(ModMessageHistoryAttribute(isDeleted: history?.isDeleted ?? false, previousTexts: previousTexts, previousDates: previousDates))
++    return attributes
++}
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+index a8b125e8..6df774f1 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+@@ -923,6 +923,14 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+         var addedHashtags: [String] = []
+         var emojiItems: [RecentEmojiItem] = []
+         
++        // In full offline mode the server sends the messages from its schedule a few seconds later.
++        var modScheduleTime: Int32?
++        if ModSettings.isGhost(.delayedSending) && peerId != account.peerId {
++            if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel {
++                modScheduleTime = Int32(account.network.context.globalTime()) + 12
++            }
++        }
++        
+         var globallyUniqueIds: [Int64] = []
+         for (transformedMedia, message) in updatedMessages {
+             if case let .message(_, requestedAttributes, _, _, _, replyToMessageId, _, _, _, _) = message {
+@@ -1098,6 +1106,10 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+                         }
+                     }
+                     
++                    if let modScheduleTime = modScheduleTime, !attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute || $0 is OutgoingQuickReplyMessageAttribute || $0 is PaidStarsMessageAttribute }) {
++                        attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: modScheduleTime, repeatPeriod: nil))
++                    }
++                    
+                     var messageNamespace = Namespaces.Message.Local
+                     var effectiveTimestamp = timestamp
+                     var sendAsPeer: Peer?
+@@ -1368,6 +1380,10 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+                             attributes.append(contentsOf: filterMessageAttributesForOutgoingMessage(forwardCopyRequestedAttributes(sourceAttributes: sourceMessage.attributes, forwardAttributes: [], hidesCaption: hidesCaption)))
+                         }
+                                                 
++                        if let modScheduleTime = modScheduleTime, !attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute || $0 is OutgoingQuickReplyMessageAttribute || $0 is PaidStarsMessageAttribute }) {
++                            attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: modScheduleTime, repeatPeriod: nil))
++                        }
++                        
+                         var messageNamespace = Namespaces.Message.Local
+                         var entitiesAttribute: TextEntitiesMessageAttribute?
+                         var effectiveTimestamp = timestamp
+diff --git a/submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift b/submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift
+index ba4569ed..fe72c555 100644
+--- a/submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift
++++ b/submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift
+@@ -4596,7 +4596,14 @@ func replayFinalState(
+                 upsertEphemeralReplacement(transaction: transaction, anchorMessageId: anchorMessageId, message: message)
+             case let .DeleteEphemeralMessages(peerId, ids):
+                 deleteEphemeralMessages(transaction: transaction, peerId: peerId, ids: ids)
+-            case let .DeleteMessagesWithGlobalIds(ids):
++            case let .DeleteMessagesWithGlobalIds(reportedIds):
++                var ids = reportedIds
++                if ModSettings.isSaving(.deletedMessages) {
++                    let messageIds = transaction.messageIdsForGlobalIds(reportedIds)
++                    let remainingIds = modKeepDeletedMessages(transaction: transaction, ids: messageIds)
++                    let keptIds = Set(messageIds.map({ $0.id })).subtracting(remainingIds.map({ $0.id }))
++                    ids = reportedIds.filter({ !keptIds.contains($0) })
++                }
+                 var resourceIds: [MediaResourceId] = []
+                 transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
+                     addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
+@@ -4605,7 +4612,8 @@ func replayFinalState(
+                     let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+                 }
+                 deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+-            case let .DeleteMessages(ids):
++            case let .DeleteMessages(reportedIds):
++                let ids = modKeepDeletedMessages(transaction: transaction, ids: reportedIds)
+                 _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+                     addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+                 })
+@@ -4689,6 +4697,8 @@ func replayFinalState(
+                         updatedMedia = previousMessage.media
+                     }
+                     
++                    updatedAttributes = modEditedMessageAttributes(previousMessage: previousMessage, updatedText: message.text, updatedAttributes: updatedAttributes)
++                    
+                     return .update(message.withUpdatedLocalTags(updatedLocalTags).withUpdatedFlags(updatedFlags).withUpdatedAttributes(updatedAttributes).withUpdatedMedia(updatedMedia))
+                 })
+                 if let generatedEvent = generatedEvent {
+diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+index 23b2cfdf..d99e2804 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -43,6 +43,10 @@ private enum HistoryState {
+     }
+     
+     func isMessageValid(_ message: Message) -> Bool {
++        // A message kept after its deletion is not on the server, so there is nothing to check it against.
++        if message.attributes.contains(where: { ($0 as? ModMessageHistoryAttribute)?.isDeleted ?? false }) {
++            return true
++        }
+         switch self {
+         case let .channel(_, state):
+             if let invalidatedPts = state.invalidatedPts {
+@@ -984,7 +988,7 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                                         return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                                     })
+                                 } else {
+-                                    _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
++                                    _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: modKeepDeletedMessages(transaction: transaction, ids: [id]))
+                                     Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+                                 }
+                             }
+@@ -1167,7 +1171,7 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
+                 
+                     for id in removedMessageIds {
+                         if !validMessageIds.contains(id) {
+-                            _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
++                            _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: modKeepDeletedMessages(transaction: transaction, ids: [id]))
+                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                         }
+                     }
+diff --git a/submodules/TelegramCore/Sources/State/PendingMessageManager.swift b/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
+index c3b30314..8fa42757 100644
+--- a/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
++++ b/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
+@@ -2317,7 +2317,8 @@ public final class PendingMessageManager {
+     
+     // Sending shows the account online, so ghost mode takes that back right away.
+     private func reportOfflineInGhostMode() {
+-        if ModSettings.isGhost(.online) {
++        // A message sent through the schedule showed nothing, and reporting "offline" would move the last seen time.
++        if ModSettings.isGhost(.online) && !ModSettings.isGhost(.delayedSending) {
+             let _ = self.network.request(Api.functions.account.updateStatus(offline: .boolTrue)).start()
+         }
+     }
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+index 91c5c772..7712bd39 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+@@ -123,6 +123,10 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
+             if previous.isEmpty {
+                 return
+             }
++            // What the mod keeps about a message stays when the server sends the message again.
++            if !updated.contains(where: { $0 is ModMessageHistoryAttribute }), let history = previous.first(where: { $0 is ModMessageHistoryAttribute }) {
++                updated.append(history)
++            }
+             var audioTranscription: AudioTranscriptionMessageAttribute?
+             for attribute in previous {
+                 if let attribute = attribute as? AudioTranscriptionMessageAttribute {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+index ad79b915..9b28db41 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -111,6 +111,9 @@ public func stringForMessageTimestampStatus(
+     if timestamp == scheduleWhenOnlineTimestamp {
+         dateText = "         "
+     }
++    if message.attributes.contains(where: { ($0 as? ModMessageHistoryAttribute)?.isDeleted ?? false }) {
++        dateText = "🗑 \(dateText)"
++    }
+     
+     if let repeatPeriod = message.scheduleRepeatPeriod {
+         let repeatString: String
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
+index a40fe91b..70c065fb 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift
+@@ -104,6 +104,7 @@ import ChatMessageItem
+ import ChatMessageItemImpl
+ import ChatMessageItemView
+ import ChatMessageItemCommon
++import SaveToCameraRoll
+ import ChatMessageAnimatedStickerItemNode
+ import ChatMessageBubbleItemNode
+ import ChatNavigationButton
+@@ -130,6 +131,15 @@ extension ChatControllerImpl {
+         
+         let isIncoming = message.effectivelyIncoming(self.context.account.peerId)
+         
++        // A copy of a one-time round video goes to the gallery as soon as it is opened.
++        if ModSettings.isSaving(.oneTimeMedia) && isIncoming {
++            for media in message.media {
++                if let file = media as? TelegramMediaFile, file.isInstantVideo {
++                    let _ = saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message._asMessage()), media: file)).startStandalone()
++                }
++            }
++        }
++        
+         var presentImpl: ((ViewController) -> Void)?
+         let configuration = ContextController.Configuration(
+             sources: [
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+index 1ade8c01..3d5aa3a9 100644
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -2187,6 +2187,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             return false
+         })
+ 
++        if let modHistory = message.attributes.first(where: { $0 is ModMessageHistoryAttribute }) as? ModMessageHistoryAttribute, !modHistory.previousTexts.isEmpty {
++            actions.append(.action(ContextMenuActionItem(text: "История изменений", icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
++            }, action: { c, _ in
++                c?.dismiss(completion: {
++                    let formatter = DateFormatter()
++                    formatter.dateFormat = "dd.MM HH:mm"
++                    var versions: [String] = []
++                    for (text, date) in zip(modHistory.previousTexts, modHistory.previousDates) {
++                        versions.append("\(formatter.string(from: Date(timeIntervalSince1970: Double(date))))\n\(text)")
++                    }
++                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++                    controllerInteraction.presentController(textAlertController(context: context, title: "История изменений", text: versions.joined(separator: "\n\n"), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
++                })
++            })))
++        }
++
+         if canViewAuthor {
+             actions.insert(.custom(ChatMessageAuthorContextItem(context: context, message: message, action: { c, f, peer in
+                 c.dismiss(completion: {
