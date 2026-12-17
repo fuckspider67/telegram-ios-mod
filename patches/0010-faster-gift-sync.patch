@@ -1,0 +1,18 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index e4fdcc40..a1e4bf5c 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -323,10 +323,11 @@ private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeer
+     }
+ }
+ 
+-// Runs a round with the server every half a minute, and at once after a change on this device.
++// Runs a round with the server every three seconds while the app is running, and at once after a change
++// on this device or when a profile is opened.
+ func managedModGiftSync(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+     let periodic: Signal<Void, NoError> = (Signal<Void, NoError>.single(Void())
+-    |> then(.complete() |> suspendAwareDelay(30.0, queue: Queue.concurrentDefaultQueue())))
++    |> then(.complete() |> suspendAwareDelay(3.0, queue: Queue.concurrentDefaultQueue())))
+     |> restart
+ 
+     let triggers = Signal<Void, NoError> { subscriber in
