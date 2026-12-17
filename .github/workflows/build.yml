@@ -114,6 +114,7 @@ jobs:
             --bazelUserRoot=/private/var/tmp/_bazel_runner \
             --cacheDir="$HOME/bazel-cache" \
             build \
+            --continueOnError \
             --configurationPath="$RUNNER_TEMP/configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --buildNumber=$((100000 + GITHUB_RUN_NUMBER)) \
