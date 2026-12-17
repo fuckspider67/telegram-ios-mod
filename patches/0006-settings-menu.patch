@@ -1,0 +1,355 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/LocalBalanceEditor.swift b/submodules/SettingsUI/Sources/Privacy and Security/LocalBalanceEditor.swift
+new file mode 100644
+index 00000000..3bd2832f
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/LocalBalanceEditor.swift	
+@@ -0,0 +1,68 @@
++import Foundation
++import UIKit
++import TelegramCore
++import AccountContext
++
++private let nanosPerGram: Int64 = 1_000_000_000
++
++private func gramText(_ value: Int64) -> String {
++    let whole = value / nanosPerGram
++    let fraction = value % nanosPerGram
++    if fraction == 0 {
++        return "\(whole)"
++    }
++    var fractionText = String(format: "%09lld", fraction)
++    while fractionText.hasSuffix("0") {
++        fractionText.removeLast()
++    }
++    return "\(whole).\(fractionText)"
++}
++
++private func normalizedNumberText(_ text: String?) -> String {
++    return (text ?? "").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: ".")
++}
++
++// Edits the Stars and Gram balance shown on this device only.
++func presentLocalBalanceEditor(context: AccountContext, rootViewController: UIViewController) {
++    let starsContext = context.starsContext
++    let tonContext = context.tonContext
++
++    let alert = UIAlertController(title: "Локальный баланс", message: "Виден только на этом телефоне. Пустое поле — настоящий баланс.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "Звёзды"
++        textField.keyboardType = .numberPad
++        if let balance = starsContext?.localBalance {
++            textField.text = "\(balance.value)"
++        }
++    }
++    alert.addTextField { textField in
++        textField.placeholder = "Grams"
++        textField.keyboardType = .decimalPad
++        if let balance = tonContext?.localBalance {
++            textField.text = gramText(balance.value)
++        }
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive, handler: { _ in
++        starsContext?.setLocalBalance(nil)
++        tonContext?.setLocalBalance(nil)
++    }))
++    alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert] _ in
++        guard let fields = alert?.textFields, fields.count == 2 else {
++            return
++        }
++        let starsText = normalizedNumberText(fields[0].text)
++        if starsText.isEmpty {
++            starsContext?.setLocalBalance(nil)
++        } else if let value = Int64(starsText), value >= 0 {
++            starsContext?.setLocalBalance(StarsAmount(value: value, nanos: 0))
++        }
++        let tonText = normalizedNumberText(fields[1].text)
++        if tonText.isEmpty {
++            tonContext?.setLocalBalance(nil)
++        } else if let value = Double(tonText), value >= 0.0, value <= 1_000_000_000.0 {
++            tonContext?.setLocalBalance(StarsAmount(value: Int64((value * Double(nanosPerGram)).rounded()), nanos: 0))
++        }
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index a4eeab0d..390b28b2 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -48,8 +48,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openEmailSettings: (String?) -> Void
+     let openMessagePrivacy: () -> Void
+     let openGiftsPrivacy: () -> Void
++    let openLocalBalance: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -74,6 +75,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openEmailSettings = openEmailSettings
+         self.openMessagePrivacy = openMessagePrivacy
+         self.openGiftsPrivacy = openGiftsPrivacy
++        self.openLocalBalance = openLocalBalance
+     }
+ }
+ 
+@@ -86,6 +88,7 @@ private enum PrivacyAndSecuritySection: Int32 {
+     case dataSettings
+     case loginEmail
+     case linkHandling
++    case localBalance
+ }
+ 
+ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
+@@ -103,6 +106,7 @@ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
+ }
+ 
+ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
++    case localBalance(String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+     case phoneNumberPrivacy(PresentationTheme, String, String)
+@@ -139,6 +143,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
++        case .localBalance:
++            return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+         case .loginEmail, .loginEmailInfo:
+@@ -158,6 +164,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .localBalance:
++                return 0
+             case .blockedPeers:
+                 return 1
+             case .activeSessions:
+@@ -229,6 +237,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
+         switch lhs {
++            case let .localBalance(text):
++                if case .localBalance(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .privacyHeader(lhsTheme, lhsText):
+                 if case let .privacyHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                     return true
+@@ -437,6 +451,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+         let arguments = arguments as! PrivacyAndSecurityControllerArguments
+         switch self {
++            case let .localBalance(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stars, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openLocalBalance()
++                })
+             case let .privacyHeader(_, text):
+                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+             case let .blockedPeers(_, text, value):
+@@ -665,6 +683,7 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    entries.append(.localBalance("Локальный баланс"))
+     entries.append(.blockedPeers(presentationData.theme, presentationData.strings.Settings_BlockedUsers, blockedPeerCount == nil ? "" : (blockedPeerCount == 0 ? presentationData.strings.PrivacySettings_BlockedPeersEmpty : "\(blockedPeerCount!)")))
+     if activeWebsitesCount != 0 {
+         entries.append(.activeSessions(presentationData.theme, presentationData.strings.PrivacySettings_WebSessions, activeWebsitesCount == 0 ? "" : "\(activeWebsitesCount)"))
+@@ -875,6 +894,7 @@ public func privacyAndSecurityController(
+     var presentControllerImpl: ((ViewController) -> Void)?
+     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
+     var getNavigationControllerImpl: (() -> NavigationController?)?
++    var openLocalBalanceImpl: (() -> Void)?
+     var findAccountTimeoutReferenceNode: (() -> ItemListDisclosureItemNode?)?
+     
+     let actionsDisposable = DisposableSet()
+@@ -1558,6 +1578,8 @@ public func privacyAndSecurityController(
+                 }), true)
+             }
+         }))
++    }, openLocalBalance: {
++        openLocalBalanceImpl?()
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+@@ -1646,6 +1668,11 @@ public func privacyAndSecurityController(
+     }
+     
+     let controller = PrivacyAndSecurityControllerImpl(context: context, state: signal)
++    openLocalBalanceImpl = { [weak controller] in
++        if let rootViewController = controller?.view.window?.rootViewController {
++            presentLocalBalanceEditor(context: context, rootViewController: rootViewController)
++        }
++    }
+     pushControllerImpl = { [weak controller] c, animated in
+         (controller?.navigationController as? NavigationController)?.pushViewController(c, animated: animated)
+     }
+diff --git a/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift b/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
+index ac3683d4..5f2a7917 100644
+--- a/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
++++ b/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
+@@ -4404,9 +4404,6 @@ func settingsSearchableItems(
+         let stickerItems = stickerSearchableItems(context: context, archivedStickerPacks: archivedStickerPacks)
+         allItems.append(contentsOf: stickerItems)
+         
+-        let notificationItems = notificationSearchableItems(context: context, settings: notificationSettings, exceptionsList: notificationExceptionsList)
+-        allItems.append(contentsOf: notificationItems)
+-        
+         let privacyItems = privacySearchableItems(context: context, privacySettings: privacySettings, activeSessionsContext: activeSessionsContext, webSessionsContext: activeWebSessionsContext)
+         allItems.append(contentsOf: privacyItems)
+         
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index aefe8f3a..4dec7fe4 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -192,7 +192,6 @@ enum PeerInfoSettingsSection {
+     case stars
+     case ton
+     case wallet
+-    case localBalance
+ }
+ 
+ enum PeerInfoReportType {
+@@ -6696,14 +6695,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+             
+             let tabBarItem: Signal<(String, UIImage?, UIImage?, String?, Bool, Bool), NoError> = combineLatest(queue: .mainQueue(), self.context.sharedContext.presentationData, notificationsAuthorizationStatus.get(), notificationsWarningSuppressed.get(), context.engine.notices.getServerProvidedSuggestions(), accountTabBarAvatar, accountTabBarAvatarBadge)
+             |> map { presentationData, notificationsAuthorizationStatus, notificationsWarningSuppressed, suggestions, accountTabBarAvatar, accountTabBarAvatarBadge -> (String, UIImage?, UIImage?, String?, Bool, Bool) in
+-                let notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: notificationsAuthorizationStatus, suppressed:  notificationsWarningSuppressed)
+                 let phoneNumberWarning = suggestions.contains(.validatePhoneNumber)
+                 let passwordWarning = suggestions.contains(.validatePassword)
+                 var otherAccountsBadge: String?
+                 if accountTabBarAvatarBadge > 0 {
+                     otherAccountsBadge = compactNumericCountString(Int(accountTabBarAvatarBadge), decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
+                 }
+-                return (presentationData.strings.Settings_Title, accountTabBarAvatar?.0 ?? icon, accountTabBarAvatar?.1 ?? icon, notificationsWarning || phoneNumberWarning || passwordWarning ? "!" : otherAccountsBadge, accountTabBarAvatar != nil, presentationData.reduceMotion)
++                return (presentationData.strings.Settings_Title, accountTabBarAvatar?.0 ?? icon, accountTabBarAvatar?.1 ?? icon, phoneNumberWarning || passwordWarning ? "!" : otherAccountsBadge, accountTabBarAvatar != nil, presentationData.reduceMotion)
+             }
+             
+             self.tabBarItemDisposable = (tabBarItem |> deliverOnMainQueue).startStrict(next: { [weak self] title, image, selectedImage, badgeValue, isAvatar, reduceMotion in
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift
+deleted file mode 100644
+index 49ebfe08..00000000
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift
++++ /dev/null
+@@ -1,72 +0,0 @@
+-import Foundation
+-import UIKit
+-import Display
+-import TelegramCore
+-
+-private let nanosPerGram: Int64 = 1_000_000_000
+-
+-private func gramText(_ value: Int64) -> String {
+-    let whole = value / nanosPerGram
+-    let fraction = value % nanosPerGram
+-    if fraction == 0 {
+-        return "\(whole)"
+-    }
+-    var fractionText = String(format: "%09lld", fraction)
+-    while fractionText.hasSuffix("0") {
+-        fractionText.removeLast()
+-    }
+-    return "\(whole).\(fractionText)"
+-}
+-
+-private func normalizedNumberText(_ text: String?) -> String {
+-    return (text ?? "").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: ".")
+-}
+-
+-extension PeerInfoScreenNode {
+-    func openLocalBalanceEditor() {
+-        guard let controller = self.controller, let rootViewController = controller.view.window?.rootViewController else {
+-            return
+-        }
+-        let starsContext = controller.starsContext
+-        let tonContext = controller.tonContext
+-
+-        let alert = UIAlertController(title: "Локальный баланс", message: "Виден только на этом телефоне. Пустое поле — настоящий баланс.", preferredStyle: .alert)
+-        alert.addTextField { textField in
+-            textField.placeholder = "Звёзды"
+-            textField.keyboardType = .numberPad
+-            if let balance = starsContext?.localBalance {
+-                textField.text = "\(balance.value)"
+-            }
+-        }
+-        alert.addTextField { textField in
+-            textField.placeholder = "Grams"
+-            textField.keyboardType = .decimalPad
+-            if let balance = tonContext?.localBalance {
+-                textField.text = gramText(balance.value)
+-            }
+-        }
+-        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
+-        alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive, handler: { _ in
+-            starsContext?.setLocalBalance(nil)
+-            tonContext?.setLocalBalance(nil)
+-        }))
+-        alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert] _ in
+-            guard let fields = alert?.textFields, fields.count == 2 else {
+-                return
+-            }
+-            let starsText = normalizedNumberText(fields[0].text)
+-            if starsText.isEmpty {
+-                starsContext?.setLocalBalance(nil)
+-            } else if let value = Int64(starsText), value >= 0 {
+-                starsContext?.setLocalBalance(StarsAmount(value: value, nanos: 0))
+-            }
+-            let tonText = normalizedNumberText(fields[1].text)
+-            if tonText.isEmpty {
+-                tonContext?.setLocalBalance(nil)
+-            } else if let value = Double(tonText), value >= 0.0, value <= 1_000_000_000.0 {
+-                tonContext?.setLocalBalance(StarsAmount(value: Int64((value * Double(nanosPerGram)).rounded()), nanos: 0))
+-            }
+-        }))
+-        rootViewController.present(alert, animated: true, completion: nil)
+-    }
+-}
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+index 31abac86..ec998735 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -301,8 +301,6 @@ extension PeerInfoScreenNode {
+             if let tonContext = self.controller?.tonContext {
+                 push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
+             }
+-        case .localBalance:
+-            self.openLocalBalanceEditor()
+         case .wallet:
+             guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
+                 self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index 9d3062d3..704a0132 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -247,15 +247,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+         interaction.openSettings(.chatFolders)
+     }))
+     
+-    let notificationsWarning: Bool
+-    if let settings = data.globalSettings {
+-        notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed:  settings.notificationWarningSuppressed)
+-    } else {
+-        notificationsWarning = false
+-    }
+-    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 0, label: notificationsWarning ? .badge("!", presentationData.theme.list.itemDestructiveColor) : .none, text: presentationData.strings.Settings_NotificationsAndSounds, icon: PresentationResourcesSettings.notifications, action: {
+-        interaction.openSettings(.notificationsAndSounds)
+-    }))
+     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_PrivacySettings, icon: PresentationResourcesSettings.security, action: {
+         interaction.openSettings(.privacyAndSecurity)
+     }))
+@@ -316,9 +307,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+             }))
+         }
+     }
+-    items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 106, label: .text(""), text: "Локальный баланс", icon: PresentationResourcesSettings.stars, action: {
+-        interaction.openSettings(.localBalance)
+-    }))
+     if !isPremiumDisabled || context.isPremium {
+         items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 104, label: .text(""), additionalBadgeLabel: nil, text: presentationData.strings.Settings_Business, icon: PresentationResourcesSettings.business, action: {
+             interaction.openSettings(.businessSetup)
