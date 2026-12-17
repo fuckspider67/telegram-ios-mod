@@ -1,0 +1,236 @@
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index 1eee6d54..c3441b53 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -27,6 +27,7 @@ public enum ModSettings {
+         }
+         set {
+             UserDefaults.standard.set(newValue, forKey: self.hidePhoneNumberKey)
++            ModGiftSync.request()
+         }
+     }
+ 
+@@ -39,9 +40,18 @@ public enum ModSettings {
+         }
+         set {
+             UserDefaults.standard.set(newValue, forKey: self.customPhoneNumberKey)
++            ModGiftSync.request()
+         }
+     }
+ 
++    // What the server is told to show other users of the mod; an empty text takes the number away.
++    static var publishedPhoneNumber: String {
++        if self.hidePhoneNumber {
++            return ""
++        }
++        return self.customPhoneNumber ?? ""
++    }
++
+     /// The number to show for the account's own profile: none while it is hidden, otherwise the custom one
+     /// when it is set, otherwise `phone`.
+     public static func ownPhoneNumber(_ phone: String?) -> String? {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index a1e4bf5c..626c8400 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -78,12 +78,91 @@ struct ModGiftRecord: Decodable {
+ struct ModGiftProfile: Decodable {
+     var gifts: [ModGiftRecord]
+     var gone: [String]
++    var number: String?
+ }
+ 
+ private struct ModGiftRequest: Encodable {
+     var account: String
+     var ops: [ModGiftOp]
+     var peers: [String]
++    var number: String
++}
++
++// Numbers other users of the mod chose to show in their profiles, as last read from the server.
++private final class ModSharedNumbers {
++    static let changes = ValuePipe<Void>()
++    private static let lock = NSLock()
++    private static let key = "modSharedPhoneNumbers"
++
++    static func number(peerId: EnginePeer.Id) -> String? {
++        return UserDefaults.standard.dictionary(forKey: self.key)?["\(peerId.toInt64())"] as? String
++    }
++
++    static func set(_ number: String?, peerId: EnginePeer.Id) {
++        let valid = number.flatMap({ value -> String? in
++            if value.count >= 7 && value.count <= 15 && value.allSatisfy({ "0123456789".contains($0) }) {
++                return value
++            }
++            return nil
++        })
++        let id = "\(peerId.toInt64())"
++
++        self.lock.lock()
++        var numbers = UserDefaults.standard.dictionary(forKey: self.key) ?? [:]
++        if numbers[id] as? String == valid {
++            self.lock.unlock()
++            return
++        }
++        if let valid {
++            numbers[id] = valid
++        } else {
++            numbers.removeValue(forKey: id)
++        }
++        UserDefaults.standard.set(numbers, forKey: self.key)
++        self.lock.unlock()
++
++        self.changes.putNext(Void())
++    }
++}
++
++public extension ModSettings {
++    /// The number another user of the mod chose to show in their profile, as last read from the server.
++    static func sharedPhoneNumber(peerId: EnginePeer.Id) -> String? {
++        return ModSharedNumbers.number(peerId: peerId)
++    }
++
++    /// The custom number shown in a user's profile: the account's own choice or another user's, nil when there is none.
++    static func chosenPhoneNumber(userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
++        if userId == accountPeerId {
++            return self.customPhoneNumber
++        }
++        return self.sharedPhoneNumber(peerId: userId)
++    }
++
++    /// The number to show in a user's profile: the custom one when there is one, otherwise `phone`.
++    static func shownPhoneNumber(_ phone: String?, userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
++        if userId == accountPeerId {
++            return self.ownPhoneNumber(phone)
++        }
++        return self.sharedPhoneNumber(peerId: userId) ?? phone
++    }
++}
++
++/// Follows the number another user of the mod shows, asking the server about it while subscribed.
++public func modSharedPhoneNumber(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Signal<String?, NoError> {
++    return Signal<String?, NoError> { subscriber in
++        let watch = ModGiftSync.watch(accountPeerId: accountPeerId, peerId: peerId)
++        let changes = ModSharedNumbers.changes.signal().start(next: { _ in
++            subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
++        })
++        subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
++
++        return ActionDisposable {
++            watch.dispose()
++            changes.dispose()
++        }
++    }
++    |> distinctUntilChanged
+ }
+ 
+ private struct ModGiftResponse: Decodable {
+@@ -223,6 +302,11 @@ private func resolveModGiftSender(record: ModGiftRecord, postbox: Postbox, netwo
+ }
+ 
+ private func applyModGiftProfile(_ profile: ModGiftProfile, peerId: EnginePeer.Id, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
++    // The account's own number is its setting on this device, not what the server says.
++    if peerId != accountPeerId {
++        ModSharedNumbers.set(profile.number, peerId: peerId)
++    }
++
+     let known = Set(LocalGiftStore.items(accountPeerId: accountPeerId).compactMap({ $0.remoteId }))
+     // A few new ones at a time, so that Telegram is not asked for hundreds of gifts at once.
+     let added = Array(profile.gifts.filter({ !known.contains($0.id) }).prefix(20))
+@@ -302,7 +386,7 @@ private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeer
+             return .complete()
+         }
+         let changes = LocalGiftStore.changes(accountPeerId: accountPeerId, username: username)
+-        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: ModGiftSync.peers(accountPeerId: accountPeerId).map({ "\($0.toInt64())" }))
++        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: ModGiftSync.peers(accountPeerId: accountPeerId).map({ "\($0.toInt64())" }), number: ModSettings.publishedPhoneNumber)
+         return modGiftRequest(url: url.appendingPathComponent("sync"), key: key, body: body)
+         |> mapToSignal { response -> Signal<Never, NoError> in
+             guard let response else {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index f3e0641c..14ce50c6 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1225,7 +1225,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                 title = "" //"\u{00A0}"
+             }
+             if title.isEmpty {
+-                if case let .user(user) = peer, let phone = (user.id == self.context.account.peerId ? ModSettings.ownPhoneNumber(user.phone) : user.phone) {
++                if case let .user(user) = peer, let phone = ModSettings.shownPhoneNumber(user.phone, userId: user.id, accountPeerId: self.context.account.peerId) {
+                     title = formatPhoneNumber(context: self.context, number: phone)
+                 } else if let addressName = peer.addressName {
+                     title = "@\(addressName)"
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index 3546ba4a..c9f38835 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -173,7 +173,7 @@ func infoItems(
+             ))
+         }
+         
+-        if let phone = (user.id == context.account.peerId ? ModSettings.ownPhoneNumber(user.phone) : user.phone) {
++        if let phone = ModSettings.shownPhoneNumber(user.phone, userId: user.id, accountPeerId: context.account.peerId) {
+             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+             let label: String
+             if formattedPhone.hasPrefix("+888 ") {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index b6ba452d..6356522b 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -291,7 +291,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+     let sourceMessageId: MessageId?
+     var canDeleteReaction = false
+     var dataDisposable: Disposable?
+-    
++    private var modSharedNumberDisposable: Disposable?
++
+     let activeActionDisposable = MetaDisposable()
+     let logoutConfirmationDisposable = MetaDisposable()
+     let resolveUrlDisposable = MetaDisposable()
+@@ -2512,7 +2513,15 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+         if peerId.namespace == Namespaces.Peer.CloudUser {
+             let _ = context.engine.peers.requestRecommendedBots(peerId: peerId, forceUpdate: true).startStandalone()
+         }
+-        
++
++        // The number another user of the mod chose to show is not part of the profile's data.
++        if peerId.namespace == Namespaces.Peer.CloudUser && peerId != context.account.peerId {
++            self.modSharedNumberDisposable = (modSharedPhoneNumber(accountPeerId: context.account.peerId, peerId: peerId)
++            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
++                self?.requestLayout(animated: false)
++            })
++        }
++
+         if peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudUser {
+             self.storiesReady.set(false)
+             let expiringStoryList = PeerExpiringStoryListContext(account: context.account, peerId: peerId)
+@@ -2591,6 +2600,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+     
+     deinit {
+         self.dataDisposable?.dispose()
++        self.modSharedNumberDisposable?.dispose()
+         self.hiddenMediaDisposable?.dispose()
+         self.activeActionDisposable.dispose()
+         self.logoutConfirmationDisposable.dispose()
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
+index 1b21ca91..c7dac960 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenPhone.swift
+@@ -17,7 +17,7 @@ extension PeerInfoScreenNode {
+         
+         let formattedPhoneNumber = formatPhoneNumber(context: self.context, number: value)
+         // Telegram and Fragment know nothing about a custom number, so there is nothing to ask them about it.
+-        let isCustomNumber = self.peerId == self.context.account.peerId && value == ModSettings.customPhoneNumber
++        let isCustomNumber = value == ModSettings.chosenPhoneNumber(userId: self.peerId, accountPeerId: self.context.account.peerId)
+         if gesture == nil, formattedPhoneNumber.hasPrefix("+888"), !isCustomNumber {
+             let collectibleInfo = Promise<CollectibleItemInfoScreenInitialData?>()
+             collectibleInfo.set(self.context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: self.context, peerId: self.peerId, subject: .phoneNumber(value)))
+@@ -129,7 +129,8 @@ extension PeerInfoScreenNode {
+                 })))
+             } else {
+                 if !formattedPhoneNumber.hasPrefix("+888") {
+-                    if !strongSelf.isMyProfile {
++                    // A call to a custom number would ring whoever really has it.
++                    if !strongSelf.isMyProfile && !isCustomNumber {
+                         items.append(
+                             .action(ContextMenuActionItem(text: presentationData.strings.UserInfo_PhoneCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
+                                 c?.dismiss {
