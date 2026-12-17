@@ -1,0 +1,954 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift
+new file mode 100644
+index 00000000..f1f45d38
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
+@@ -0,0 +1,216 @@
++import Foundation
++import UIKit
++import UniformTypeIdentifiers
++import Display
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import ItemListUI
++import PresentationDataUtils
++import AccountContext
++
++private final class ModExtrasArguments {
++    let toggle: (ModViewFeature, Bool) -> Void
++    let resetLook: () -> Void
++    let saveBackup: () -> Void
++    let restoreBackup: () -> Void
++
++    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void) {
++        self.toggle = toggle
++        self.resetLook = resetLook
++        self.saveBackup = saveBackup
++        self.restoreBackup = restoreBackup
++    }
++}
++
++private enum ModExtrasSection: Int32 {
++    case view
++    case look
++    case backup
++}
++
++private func modViewTitle(_ feature: ModViewFeature) -> String {
++    switch feature {
++    case .userId:
++        return "ID пользователей"
++    case .exactTime:
++        return "Точное время сообщений"
++    }
++}
++
++private enum ModExtrasEntry: ItemListNodeEntry {
++    case feature(Int32, ModViewFeature, Bool)
++    case featuresInfo
++    case resetLook
++    case lookInfo
++    case backupHeader
++    case saveBackup
++    case restoreBackup
++    case backupInfo
++
++    var section: ItemListSectionId {
++        switch self {
++        case .feature, .featuresInfo:
++            return ModExtrasSection.view.rawValue
++        case .resetLook, .lookInfo:
++            return ModExtrasSection.look.rawValue
++        case .backupHeader, .saveBackup, .restoreBackup, .backupInfo:
++            return ModExtrasSection.backup.rawValue
++        }
++    }
++
++    var stableId: Int32 {
++        switch self {
++        case let .feature(index, _, _):
++            return index
++        case .featuresInfo:
++            return 100
++        case .resetLook:
++            return 101
++        case .lookInfo:
++            return 102
++        case .backupHeader:
++            return 103
++        case .saveBackup:
++            return 104
++        case .restoreBackup:
++            return 105
++        case .backupInfo:
++            return 106
++        }
++    }
++
++    static func <(lhs: ModExtrasEntry, rhs: ModExtrasEntry) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! ModExtrasArguments
++        switch self {
++        case let .feature(_, feature, value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: modViewTitle(feature), value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggle(feature, value)
++            })
++        case .featuresInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("ID виден в профиле, нажатие копирует его. Время с секундами появляется в чатах после повторного открытия чата."), sectionId: self.section)
++        case .resetLook:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Вернуть настоящее оформление", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.resetLook()
++            })
++        case .lookInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Без Premium можно надеть подарок кнопкой «Надеть» и выбрать цвета в «Оформлении». Это видно только на этом телефоне."), sectionId: self.section)
++        case .backupHeader:
++            return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЗЕРВНАЯ КОПИЯ", sectionId: self.section)
++        case .saveBackup:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Сохранить копию", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.saveBackup()
++            })
++        case .restoreBackup:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Восстановить из копии", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.restoreBackup()
++            })
++        case .backupInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("В копии настройки мода, локальные подарки, баланс и оформление. Ключа доступа в ней нет. Сохрани файл в «Файлы» перед удалением приложения. Сообщения в чатах о локальных подарках не восстанавливаются."), sectionId: self.section)
++        }
++    }
++}
++
++private func modExtrasEntries() -> [ModExtrasEntry] {
++    var entries: [ModExtrasEntry] = []
++
++    for (index, feature) in ModViewFeature.allCases.enumerated() {
++        entries.append(.feature(Int32(index), feature, ModSettings.viewSetting(feature)))
++    }
++    entries.append(.featuresInfo)
++
++    entries.append(.resetLook)
++    entries.append(.lookInfo)
++
++    entries.append(.backupHeader)
++    entries.append(.saveBackup)
++    entries.append(.restoreBackup)
++    entries.append(.backupInfo)
++
++    return entries
++}
++
++private final class ModBackupPickerDelegate: NSObject, UIDocumentPickerDelegate {
++    var picked: ((URL) -> Void)?
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        if let url = urls.first {
++            self.picked?(url)
++        }
++    }
++}
++
++func modExtrasController(context: AccountContext) -> ViewController {
++    let revision = ValuePromise<Int>(0)
++    var revisionValue = 0
++    let refresh: () -> Void = {
++        revisionValue += 1
++        revision.set(revisionValue)
++    }
++
++    // The picker keeps only a weak reference to its delegate, so the screen holds it.
++    let pickerDelegate = ModBackupPickerDelegate()
++    var presentAlertImpl: ((String, String) -> Void)?
++
++    let arguments = ModExtrasArguments(toggle: { feature, value in
++        ModSettings.setViewSetting(value, feature: feature)
++        refresh()
++    }, resetLook: {
++        let _ = (ModSettings.resetProfileLook(account: context.account)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            presentAlertImpl?("Оформление", "Выбранное без Premium убрано.")
++        })
++    }, saveBackup: {
++        guard let data = ModBackup.make() else {
++            presentAlertImpl?("Резервная копия", "Не получилось создать копию.")
++            return
++        }
++        let url = URL(fileURLWithPath: NSTemporaryDirectory() + "telegram-mod-backup.plist")
++        do {
++            try data.write(to: url, options: .atomic)
++        } catch {
++            presentAlertImpl?("Резервная копия", "Не получилось записать файл.")
++            return
++        }
++        let activityController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++        context.sharedContext.applicationBindings.presentNativeController(activityController)
++    }, restoreBackup: {
++        pickerDelegate.picked = { url in
++            guard let data = try? Data(contentsOf: url) else {
++                presentAlertImpl?("Резервная копия", "Не получилось прочитать файл.")
++                return
++            }
++            let _ = (ModBackup.restore(data, account: context.account)
++            |> deliverOnMainQueue).startStandalone(next: { restored in
++                if restored {
++                    refresh()
++                    presentAlertImpl?("Резервная копия", "Готово. Закрой Telegram полностью и открой снова.")
++                } else {
++                    presentAlertImpl?("Резервная копия", "Это не файл резервной копии мода.")
++                }
++            })
++        }
++        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.data], asCopy: true)
++        picker.delegate = pickerDelegate
++        context.sharedContext.applicationBindings.presentNativeController(picker)
++    })
++
++    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
++    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Функции мода"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: modExtrasEntries(), style: .blocks, animateChanges: false)
++
++        return (controllerState, (listState, arguments))
++    }
++
++    let controller = ItemListController(context: context, state: signal)
++    presentAlertImpl = { [weak controller] title, text in
++        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++        controller?.present(textAlertController(context: context, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
++    }
++    return controller
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index f6c80e3e..28123f54 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -54,8 +54,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let toggleHidePhoneNumber: (Bool) -> Void
+     let toggleLocalPremium: (Bool) -> Void
+     let openGhostMode: () -> Void
++    let openModExtras: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -85,6 +86,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.toggleHidePhoneNumber = toggleHidePhoneNumber
+         self.toggleLocalPremium = toggleLocalPremium
+         self.openGhostMode = openGhostMode
++        self.openModExtras = openModExtras
+     }
+ }
+ 
+@@ -119,6 +121,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case hidePhoneNumber(String, Bool)
+     case localPremium(String, Bool)
+     case ghostMode(String)
++    case modExtras(String)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+@@ -156,7 +159,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .modExtras, .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -177,6 +180,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .modExtras:
++                return -5
+             case .ghostMode:
+                 return -4
+             case .localPremium:
+@@ -258,6 +263,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
+         switch lhs {
++            case let .modExtras(text):
++                if case .modExtras(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .ghostMode(text):
+                 if case .ghostMode(text) = rhs {
+                     return true
+@@ -504,6 +515,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.recentCalls, title: text, label: label, sectionId: self.section, style: .blocks, action: {
+                     arguments.openCustomPhoneNumber()
+                 })
++            case let .modExtras(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openModExtras()
++                })
+             case let .ghostMode(text):
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openGhostMode()
+@@ -745,6 +760,7 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    entries.append(.modExtras("Функции мода"))
+     entries.append(.ghostMode("Режим призрака"))
+     entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
+     
+@@ -1667,6 +1683,8 @@ public func privacyAndSecurityController(
+         presentControllerImpl?(textAlertController(context: context, title: "Локальный Premium", text: "Закрой Telegram полностью и открой снова, чтобы изменения применились везде.\n\nРаботает только то, что выполняется на телефоне: значки приложения, оформление, премиум-разделы. То, что проверяет сервер (файлы 4 ГБ, расшифровка голосовых, увеличенные лимиты), не заработает.", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
+     }, openGhostMode: {
+         pushControllerImpl?(ghostModeController(context: context), true)
++    }, openModExtras: {
++        pushControllerImpl?(modExtrasController(context: context), true)
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+new file mode 100644
+index 00000000..c4b7fff5
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -0,0 +1,214 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// The look of the account's own profile chosen without Telegram Premium: a worn collectible or status, and the
++// colors. It is written over the account's stored user, never sent to the server, and what the server last said
++// is kept so that it can be put back.
++
++private struct ModColor: Codable, Equatable {
++    var preset: Int32?
++    var collectible: PeerCollectibleColor?
++
++    init(_ color: PeerColor) {
++        switch color {
++        case let .preset(value):
++            self.preset = value.rawValue
++            self.collectible = nil
++        case let .collectible(value):
++            self.preset = nil
++            self.collectible = value
++        }
++    }
++
++    var value: PeerColor? {
++        if let collectible = self.collectible {
++            return .collectible(collectible)
++        }
++        return self.preset.map({ PeerColor.preset(PeerNameColor(rawValue: $0)) })
++    }
++}
++
++private struct ModStatus: Codable, Equatable {
++    var status: PeerEmojiStatus?
++}
++
++private struct ModColors: Codable, Equatable {
++    var nameColor: ModColor?
++    var backgroundEmojiId: Int64?
++    var profileColor: Int32?
++    var profileBackgroundEmojiId: Int64?
++
++    init(nameColor: ModColor?, backgroundEmojiId: Int64?, profileColor: Int32?, profileBackgroundEmojiId: Int64?) {
++        self.nameColor = nameColor
++        self.backgroundEmojiId = backgroundEmojiId
++        self.profileColor = profileColor
++        self.profileBackgroundEmojiId = profileBackgroundEmojiId
++    }
++
++    init(user: TelegramUser) {
++        self.nameColor = user.nameColor.map(ModColor.init)
++        self.backgroundEmojiId = user.backgroundEmojiId
++        self.profileColor = user.profileColor?.rawValue
++        self.profileBackgroundEmojiId = user.profileBackgroundEmojiId
++    }
++
++    func applied(to user: TelegramUser) -> TelegramUser {
++        var user = user.withUpdatedBackgroundEmojiId(self.backgroundEmojiId).withUpdatedProfileColor(self.profileColor.map({ PeerNameColor(rawValue: $0) })).withUpdatedProfileBackgroundEmojiId(self.profileBackgroundEmojiId)
++        // A user without a chosen color is drawn with the one that follows from their id.
++        user = user.withUpdatedNameColor(self.nameColor?.value ?? .preset(PeerNameColor(rawValue: Int32(user.id.id._internalGetInt64Value() % 7))))
++        return user
++    }
++}
++
++// What was chosen for one account, next to what the server has. A nil field is not replaced.
++private struct ModAppearanceState: Codable, Equatable {
++    var status: ModStatus?
++    var serverStatus: ModStatus?
++    var colors: ModColors?
++    var serverColors: ModColors?
++
++    var isEmpty: Bool {
++        return self.status == nil && self.colors == nil
++    }
++}
++
++final class ModAppearance {
++    private static let lock = NSLock()
++
++    private static func key(peerId: PeerId) -> String {
++        return "modAppearance.\(peerId.toInt64())"
++    }
++
++    private static func state(peerId: PeerId) -> ModAppearanceState? {
++        guard let data = UserDefaults.standard.data(forKey: self.key(peerId: peerId)) else {
++            return nil
++        }
++        return try? JSONDecoder().decode(ModAppearanceState.self, from: data)
++    }
++
++    private static func save(_ state: ModAppearanceState, peerId: PeerId) {
++        if state.isEmpty {
++            UserDefaults.standard.removeObject(forKey: self.key(peerId: peerId))
++        } else if let data = try? JSONEncoder().encode(state) {
++            UserDefaults.standard.set(data, forKey: self.key(peerId: peerId))
++        }
++    }
++
++    // The user as it is stored: with what was chosen on this device over what the server says.
++    static func apply(to user: TelegramUser) -> TelegramUser {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        guard var state = self.state(peerId: user.id), ModLicense.shared.isActive else {
++            return user
++        }
++        var user = user
++        if let status = state.status {
++            // A value that differs from the chosen one came from the server.
++            if user.emojiStatus != status.status {
++                state.serverStatus = ModStatus(status: user.emojiStatus)
++            }
++            user = user.withUpdatedEmojiStatus(status.status)
++        }
++        if let colors = state.colors {
++            let current = ModColors(user: user)
++            if current != colors {
++                state.serverColors = current
++            }
++            user = colors.applied(to: user)
++        }
++        self.save(state, peerId: user.id)
++        return user
++    }
++
++    // Whether a choice of the account's look stays on this device: the server accepts it only from Premium accounts.
++    static func isLocal(transaction: Transaction, peerId: PeerId) -> Bool {
++        guard ModLicense.shared.isActive, let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return false
++        }
++        return !user.flags.contains(.isPremium)
++    }
++
++    private static func change(transaction: Transaction, peerId: PeerId, _ f: (inout ModAppearanceState, TelegramUser) -> TelegramUser) {
++        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return
++        }
++        self.lock.lock()
++        var state = self.state(peerId: peerId) ?? ModAppearanceState()
++        let updatedUser = f(&state, user)
++        self.save(state, peerId: peerId)
++        self.lock.unlock()
++
++        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
++            return updated
++        })
++    }
++
++    static func setStatus(transaction: Transaction, peerId: PeerId, status: PeerEmojiStatus?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            if state.status == nil {
++                state.serverStatus = ModStatus(status: user.emojiStatus)
++            }
++            state.status = ModStatus(status: status)
++            return user.withUpdatedEmojiStatus(status)
++        })
++    }
++
++    // Takes the chosen status off, putting back the one the server has.
++    static func clearStatus(transaction: Transaction, peerId: PeerId) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            guard state.status != nil else {
++                return user
++            }
++            let serverStatus = state.serverStatus?.status
++            state.status = nil
++            state.serverStatus = nil
++            return user.withUpdatedEmojiStatus(serverStatus)
++        })
++    }
++
++    static func setColors(transaction: Transaction, peerId: PeerId, nameColor: PeerColor, backgroundEmojiId: Int64?, profileColor: PeerNameColor?, profileBackgroundEmojiId: Int64?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            if state.colors == nil {
++                state.serverColors = ModColors(user: user)
++            }
++            let colors = ModColors(nameColor: ModColor(nameColor), backgroundEmojiId: backgroundEmojiId, profileColor: profileColor?.rawValue, profileBackgroundEmojiId: profileBackgroundEmojiId)
++            state.colors = colors
++            return colors.applied(to: user)
++        })
++    }
++
++    static func clearColors(transaction: Transaction, peerId: PeerId) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            guard state.colors != nil else {
++                return user
++            }
++            let serverColors = state.serverColors
++            state.colors = nil
++            state.serverColors = nil
++            return serverColors?.applied(to: user) ?? user
++        })
++    }
++
++    static func hasStatus(peerId: PeerId) -> Bool {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.state(peerId: peerId)?.status != nil
++    }
++}
++
++public extension ModSettings {
++    /// Takes off everything chosen for the account's profile on this device.
++    static func resetProfileLook(account: Account) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
++            ModAppearance.clearColors(transaction: transaction, peerId: peerId)
++        }
++        |> ignoreValues
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/ModBackup.swift b/submodules/TelegramCore/Sources/ModBackup.swift
+new file mode 100644
+index 00000000..02567409
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/ModBackup.swift
+@@ -0,0 +1,54 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++/// The mod's settings and local gifts as one file, to bring them back after a reinstall. The access key is not in it.
++public enum ModBackup {
++    private static let format = "telegram-mod-backup"
++    private static let prefixes = ["localGifts.", "localGiftsDeleted.", "localBalance.", "modGhost.", "modSave.", "modView.", "modAppearance."]
++    private static let keys = ["modHidePhoneNumber", "modCustomPhoneNumber", "modLocalPremium"]
++
++    private static func isIncluded(_ key: String) -> Bool {
++        return self.keys.contains(key) || self.prefixes.contains(where: { key.hasPrefix($0) })
++    }
++
++    /// The contents of a backup file.
++    public static func make() -> Data? {
++        var values: [String: Any] = [:]
++        for (key, value) in UserDefaults.standard.dictionaryRepresentation() {
++            if self.isIncluded(key) {
++                values[key] = value
++            }
++        }
++        let contents: [String: Any] = ["format": self.format, "values": values]
++        return try? PropertyListSerialization.data(fromPropertyList: contents, format: .binary, options: 0)
++    }
++
++    /// Puts back what a backup file holds. The result is false when `data` is not such a file.
++    public static func restore(_ data: Data, account: Account) -> Signal<Bool, NoError> {
++        guard let contents = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any], contents["format"] as? String == self.format, let values = contents["values"] as? [String: Any] else {
++            return .single(false)
++        }
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Bool in
++            for (key, value) in values {
++                if !self.isIncluded(key) {
++                    continue
++                }
++                if key.hasPrefix("localGifts."), let listData = value as? Data {
++                    if let detached = detachedLocalGiftList(transaction: transaction, data: listData) {
++                        UserDefaults.standard.set(detached, forKey: key)
++                    }
++                } else {
++                    UserDefaults.standard.set(value, forKey: key)
++                }
++            }
++            if let user = transaction.getPeer(peerId) as? TelegramUser {
++                updatePeersCustom(transaction: transaction, peers: [user], update: { _, updated in
++                    return updated
++                })
++            }
++            return true
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index e3f09ed7..cb922f4b 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -35,6 +35,12 @@ public enum ModSaveFeature: String, CaseIterable {
+     case oneTimeMedia
+ }
+ 
++/// A small extra shown in the interface.
++public enum ModViewFeature: String, CaseIterable {
++    case userId
++    case exactTime
++}
++
+ /// Display settings of the mod, kept on this device.
+ public enum ModSettings {
+     private static let hidePhoneNumberKey = "modHidePhoneNumber"
+@@ -113,6 +119,30 @@ public enum ModSettings {
+         return enabled && self.isLicenseActive
+     }
+ 
++    private static func viewKey(_ feature: ModViewFeature) -> String {
++        return "modView.\(feature.rawValue)"
++    }
++
++    /// Whether a display extra is switched on.
++    public static func viewSetting(_ feature: ModViewFeature) -> Bool {
++        return UserDefaults.standard.bool(forKey: self.viewKey(feature))
++    }
++
++    /// Switches a display extra on or off.
++    public static func setViewSetting(_ value: Bool, feature: ModViewFeature) {
++        UserDefaults.standard.set(value, forKey: self.viewKey(feature))
++    }
++
++    /// Whether this is shown: the switch is on and the access key is valid.
++    public static func isShowing(_ feature: ModViewFeature) -> Bool {
++        return self.viewSetting(feature) && self.isLicenseActive
++    }
++
++    /// Whether the account's own profile may be dressed up on this device without Telegram Premium.
++    public static var canDecorateProfile: Bool {
++        return self.isLicenseActive
++    }
++
+     private static func saveKey(_ feature: ModSaveFeature) -> String {
+         return "modSave.\(feature.rawValue)"
+     }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
+index e655c314..ca4a50a1 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
+@@ -52,7 +52,32 @@ public extension TelegramEngine {
+         }
+         
+         public func updateNameColorAndEmoji(nameColor: UpdateNameColor, profileColor: PeerNameColor?, profileBackgroundEmojiId: Int64?) -> Signal<Void, UpdateNameColorAndEmojiError> {
+-            return _internal_updateNameColorAndEmoji(account: self.account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
++            let account = self.account
++            return account.postbox.transaction { transaction -> Bool in
++                if ModAppearance.isLocal(transaction: transaction, peerId: account.peerId) {
++                    let color: PeerColor
++                    let backgroundEmojiId: Int64?
++                    switch nameColor {
++                    case let .preset(presetColor, presetBackgroundEmojiId):
++                        color = .preset(presetColor)
++                        backgroundEmojiId = presetBackgroundEmojiId
++                    case let .collectible(collectibleColor):
++                        color = .collectible(collectibleColor)
++                        backgroundEmojiId = collectibleColor.backgroundEmojiId
++                    }
++                    ModAppearance.setColors(transaction: transaction, peerId: account.peerId, nameColor: color, backgroundEmojiId: backgroundEmojiId, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
++                    return true
++                }
++                ModAppearance.clearColors(transaction: transaction, peerId: account.peerId)
++                return false
++            }
++            |> castError(UpdateNameColorAndEmojiError.self)
++            |> mapToSignal { isLocal -> Signal<Void, UpdateNameColorAndEmojiError> in
++                if isLocal {
++                    return .complete()
++                }
++                return _internal_updateNameColorAndEmoji(account: account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
++            }
+         }
+ 
+         public func unregisterNotificationToken(token: Data, type: NotificationTokenType, otherAccountUserIds: [PeerId.Id]) -> Signal<Never, NoError> {
+@@ -132,11 +157,17 @@ public extension TelegramEngine {
+             }
+             |> ignoreValues
+             
+-            return self.account.postbox.transaction { transaction -> Void in
++            return self.account.postbox.transaction { transaction -> Bool in
+                 if let file, let patternFile {
+                     transaction.storeMediaIfNotPresent(media: file)
+                     transaction.storeMediaIfNotPresent(media: patternFile)
+                 }
++                // A collectible made by the mod exists only here, and without Premium the server refuses any.
++                if isLocalUniqueStarGift(accountPeerId: peerId, id: starGift.id) || ModAppearance.isLocal(transaction: transaction, peerId: peerId) {
++                    ModAppearance.setStatus(transaction: transaction, peerId: peerId, status: emojiStatus)
++                    return true
++                }
++                ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
+                 if let peer = transaction.getPeer(peerId) as? TelegramUser {
+                     updatePeersCustom(transaction: transaction, peers: [
+                         peer.withUpdatedEmojiStatus(emojiStatus)
+@@ -144,9 +175,14 @@ public extension TelegramEngine {
+                         updated
+                     })
+                 }
++                return false
++            }
++            |> mapToSignal { isLocal -> Signal<Never, NoError> in
++                if isLocal {
++                    return .complete()
++                }
++                return remoteApply
+             }
+-            |> ignoreValues
+-            |> then(remoteApply)
+         }
+         
+         public func setEmojiStatus(file: TelegramMediaFile?, expirationDate: Int32?) -> Signal<Never, NoError> {
+@@ -164,7 +200,20 @@ public extension TelegramEngine {
+             }
+             |> ignoreValues
+             
+-            return self.account.postbox.transaction { transaction -> Void in
++            return self.account.postbox.transaction { transaction -> Bool in
++                // Taking off what was put on only here leaves the status the server has.
++                if file == nil && ModAppearance.hasStatus(peerId: peerId) {
++                    ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
++                    return true
++                }
++                if ModAppearance.isLocal(transaction: transaction, peerId: peerId) {
++                    if let file {
++                        transaction.storeMediaIfNotPresent(media: file)
++                        ModAppearance.setStatus(transaction: transaction, peerId: peerId, status: PeerEmojiStatus(content: .emoji(fileId: file.fileId.id), expirationDate: expirationDate))
++                    }
++                    return true
++                }
++                ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
+                 if let file = file {
+                     transaction.storeMediaIfNotPresent(media: file)
+                     
+@@ -179,9 +228,14 @@ public extension TelegramEngine {
+                         updated
+                     })
+                 }
++                return false
++            }
++            |> mapToSignal { isLocal -> Signal<Never, NoError> in
++                if isLocal {
++                    return .complete()
++                }
++                return remoteApply
+             }
+-            |> ignoreValues
+-            |> then(remoteApply)
+         }
+         
+         public func updateAccountBusinessHours(businessHours: TelegramBusinessHours?) -> Signal<Never, NoError> {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+index 56555d6c..49b1a083 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -37,6 +37,36 @@ public func canManageLocalStarGift(accountPeerId: EnginePeer.Id, peerId: EngineP
+     return item.fromPeerId == nil || peerId == accountPeerId
+ }
+ 
++// Whether the account has a local collectible with this id in some profile.
++func isLocalUniqueStarGift(accountPeerId: EnginePeer.Id, id: Int64) -> Bool {
++    return LocalGiftStore.items(accountPeerId: accountPeerId).contains(where: { item in
++        if case let .unique(uniqueGift) = item.gift.gift {
++            return uniqueGift.id == id
++        }
++        return false
++    })
++}
++
++// A list from a backup points at chat messages that may not exist any more, and new messages could get their
++// ids. Gifts without their message get an id that no message has.
++func detachedLocalGiftList(transaction: Transaction, data: Data) -> Data? {
++    guard var list = CodableEntry(data: data).get(LocalGiftList.self) else {
++        return nil
++    }
++    for i in 0 ..< list.items.count {
++        let gift = list.items[i].gift
++        guard let reference = gift.reference, case let .message(messageId) = reference else {
++            continue
++        }
++        if let message = transaction.getMessage(messageId), message.timestamp == gift.date {
++            continue
++        }
++        let detachedId = MessageId(peerId: messageId.peerId, namespace: messageId.namespace, id: Int32.random(in: 1_000_000_000 ..< Int32.max))
++        list.items[i].gift = ProfileGiftsContext.State.StarGift(gift: gift.gift, reference: .message(messageId: detachedId), fromPeer: gift.fromPeer, date: gift.date, text: gift.text, entities: gift.entities, nameHidden: gift.nameHidden, savedToProfile: gift.savedToProfile, pinnedToTop: gift.pinnedToTop, convertStars: gift.convertStars, canUpgrade: gift.canUpgrade, canExportDate: gift.canExportDate, upgradeStars: gift.upgradeStars, transferStars: gift.transferStars, canTransferDate: gift.canTransferDate, canResaleDate: gift.canResaleDate, collectionIds: gift.collectionIds, prepaidUpgradeHash: gift.prepaidUpgradeHash, upgradeSeparate: gift.upgradeSeparate, dropOriginalDetailsStars: gift.dropOriginalDetailsStars, number: gift.number, isRefunded: gift.isRefunded, canCraftAt: gift.canCraftAt)
++    }
++    return CodableEntry(list)?.data
++}
++
+ public func removeLocalStarGift(accountPeerId: EnginePeer.Id, reference: StarGiftReference) {
+     LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
+ }
+diff --git a/submodules/TelegramCore/Sources/UpdatePeers.swift b/submodules/TelegramCore/Sources/UpdatePeers.swift
+index ff2efda1..1b9c8dad 100644
+--- a/submodules/TelegramCore/Sources/UpdatePeers.swift
++++ b/submodules/TelegramCore/Sources/UpdatePeers.swift
+@@ -423,6 +423,11 @@ public func updatePeersCustom(transaction: Transaction, peers: [Peer], update: (
+                 break
+         }
+         
++        // The look chosen on this device stays over what the server says about the account.
++        if let user = updated as? TelegramUser {
++            updated = ModAppearance.apply(to: user)
++        }
++        
+         return update(previous, updated)
+     })
+ }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+index 9b28db41..f7f31e07 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -107,7 +107,8 @@ public func stringForMessageTimestampStatus(
+         timestamp = orignalDate
+     }
+     
+-    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)
++    let showsSeconds = ModSettings.isShowing(.exactTime)
++    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: showsSeconds)
+     if timestamp == scheduleWhenOnlineTimestamp {
+         dateText = "         "
+     }
+@@ -174,12 +175,12 @@ public func stringForMessageTimestampStatus(
+         }
+         if isFullEditedDate {
+             if dayText.isEmpty {
+-                dateText = strings.Message_EditTodayFullDateFormat(stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
++                dateText = strings.Message_EditTodayFullDateFormat(stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: showsSeconds)).string
+             } else {
+-                dateText = strings.Message_EditFullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
++                dateText = strings.Message_EditFullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: showsSeconds)).string
+             }
+         } else {
+-            dateText = strings.Message_FullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)).string
++            dateText = strings.Message_FullDateFormat(dayText, stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: showsSeconds)).string
+         }
+     } else if let forwardInfo = message.forwardInfo, forwardInfo.flags.contains(.isImported) {
+         dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat), dateText).string
+diff --git a/submodules/TelegramUI/Components/EmojiStatusSelectionComponent/Sources/EmojiStatusSelectionComponent.swift b/submodules/TelegramUI/Components/EmojiStatusSelectionComponent/Sources/EmojiStatusSelectionComponent.swift
+index edb942f6..10b3fd5d 100644
+--- a/submodules/TelegramUI/Components/EmojiStatusSelectionComponent/Sources/EmojiStatusSelectionComponent.swift
++++ b/submodules/TelegramUI/Components/EmojiStatusSelectionComponent/Sources/EmojiStatusSelectionComponent.swift
+@@ -1398,7 +1398,7 @@ public final class EmojiStatusSelectionController: ViewController {
+                             guard let self else {
+                                 return
+                             }
+-                            if !self.context.isPremium || count < 3, let pushController = controller.pushController {
++                            if (!self.context.isPremium && !ModSettings.canDecorateProfile) || count < 3, let pushController = controller.pushController {
+                                 let controller = self.context.sharedContext.makeGiftWearPreviewScreen(context: self.context, gift: .unique(gift), attributes: nil)
+                                 pushController(controller)
+                             } else {
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+index 3f01169e..4e18f264 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
+@@ -4399,7 +4399,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+                         case let .peerId(peerId):
+                             if let peer = state.peerMap[peerId] {
+                                 let ownerComponent: AnyComponent<Empty>
+-                                if peer.id == component.context.account.peerId, peer.isPremium {
++                                if peer.id == component.context.account.peerId, peer.isPremium || ModSettings.canDecorateProfile {
+                                     let animationContent: EmojiStatusComponent.Content
+                                     var color: UIColor?
+                                     var statusId: Int64 = 1
+@@ -4706,7 +4706,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+                                                     canWear = false
+                                                 }
+                                             } else {
+-                                                canWear = component.context.isPremium
++                                                canWear = component.context.isPremium || ModSettings.canDecorateProfile
+                                             }
+                                             let _ = (ApplicationSpecificNotice.getStarGiftWearTips(accountManager: component.context.sharedContext.accountManager)
+                                                      |> deliverOnMainQueue).start(next: { [weak state] count in
+@@ -5470,7 +5470,7 @@ private final class GiftViewSheetContent: CombinedComponent {
+                             ], spacing: 3.0)
+                         )
+                     )
+-                } else if !isChannelGift && !component.context.isPremium {
++                } else if !isChannelGift && !component.context.isPremium && !ModSettings.canDecorateProfile {
+                     canWear = false
+                     buttonContent = AnyComponentWithIdentity(
+                         id: AnyHashable("wear_premium"),
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index c9f38835..a2b87dd9 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -16,6 +16,7 @@ import WebUI
+ import AvatarNode
+ import PeerNameColorItem
+ import BoostLevelIconComponent
++import UndoUI
+ 
+ private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
+ private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
+@@ -106,6 +107,7 @@ func infoItems(
+         let ItemAbout = 3003
+         let ItemNote = 3004
+         let ItemAppFooter = 3005
++        let ItemUserId = 3006
+         let ItemAffiliate = 4000
+         let ItemAffiliateInfo = 4001
+         let ItemBusinessHours = 5000
+@@ -223,6 +225,16 @@ func infoItems(
+             )
+         }
+         
++        if ModSettings.isShowing(.userId) {
++            let userId = "\(user.id.id._internalGetInt64Value())"
++            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemUserId, label: "ID", text: userId, textColor: .accent, action: { _, _ in
++                UIPasteboard.general.string = userId
++                interaction.getController()?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: "ID скопирован"), elevatedLayout: false, action: { _ in return false }), in: .current)
++            }, requestLayout: { animated in
++                interaction.requestLayout(animated)
++            }))
++        }
++        
+         if let cachedData = data.cachedData as? CachedUserData {
+             if let birthday = cachedData.birthday {
+                 let isBirthdayToday = hasBirthdayToday(birthday: birthday)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+index 6557d8eb..a4ad9e5a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoGiftsPaneNode.swift
+@@ -1155,13 +1155,13 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
+                 })))
+             }
+             
+-            if case let .unique(uniqueGift) = gift.gift, self.peerId == self.context.account.peerId, !isLocalGift {
++            if case let .unique(uniqueGift) = gift.gift, self.peerId == self.context.account.peerId {
+                 items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Wear, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/WearIcon"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
+                     c?.dismiss(completion: { [weak self] in
+                         guard let self else {
+                             return
+                         }
+-                        if self.context.isPremium {
++                        if self.context.isPremium || ModSettings.canDecorateProfile {
+                             let _ = self.context.engine.accountData.setStarGiftStatus(starGift: uniqueGift, expirationDate: nil).startStandalone()
+                         } else {
+                             let text = strings.Gift_View_TooltipPremiumWearing
+diff --git a/submodules/TelegramUI/Components/Settings/PeerNameColorScreen/Sources/UserApperanceScreen.swift b/submodules/TelegramUI/Components/Settings/PeerNameColorScreen/Sources/UserApperanceScreen.swift
+index 23ac561e..fa9f9441 100644
+--- a/submodules/TelegramUI/Components/Settings/PeerNameColorScreen/Sources/UserApperanceScreen.swift
++++ b/submodules/TelegramUI/Components/Settings/PeerNameColorScreen/Sources/UserApperanceScreen.swift
+@@ -729,7 +729,7 @@ final class UserAppearanceScreenComponent: Component {
+             if resolvedState.changes.isEmpty {
+                 self.environment?.controller()?.dismiss()
+                 return
+-            } else if !component.context.isPremium {
++            } else if !component.context.isPremium && (!ModSettings.canDecorateProfile || self.selectedProfileGift != nil || self.selectedNameGift != nil) {
+                 HapticFeedback().impact(.light)
+                 
+                 let toastController = UndoOverlayController(
