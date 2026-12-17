@@ -1,0 +1,228 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+index 78e7b7de..f433698f 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+@@ -560,14 +560,39 @@ private final class StarsContextImpl {
+     fileprivate let ton: Bool
+     
+     fileprivate var _state: StarsContext.State?
++    // The last state built from server data. `_state` is the same state with the local balance applied.
++    private var serverState: StarsContext.State?
+     private let _statePromise = Promise<StarsContext.State?>()
+     var state: Signal<StarsContext.State?, NoError> {
+         return self._statePromise.get()
+     }
+-    
++
+     private let disposable = MetaDisposable()
+     private var updateDisposable: Disposable?
+-    
++
++    // A balance that exists only on this device: it replaces the displayed one and is never sent to the server.
++    private var localBalanceKey: String {
++        return "localBalance.\(self.ton ? "ton" : "stars").\(self.peerId.toInt64())"
++    }
++
++    var localBalance: StarsAmount? {
++        guard let value = UserDefaults.standard.object(forKey: self.localBalanceKey) as? NSNumber else {
++            return nil
++        }
++        return StarsAmount(value: value.int64Value, nanos: 0)
++    }
++
++    func setLocalBalance(_ balance: StarsAmount?) {
++        if let balance {
++            UserDefaults.standard.set(NSNumber(value: balance.value), forKey: self.localBalanceKey)
++        } else {
++            UserDefaults.standard.removeObject(forKey: self.localBalanceKey)
++        }
++        if let serverState = self.serverState {
++            self.updateState(serverState)
++        }
++    }
++
+     init(account: Account, ton: Bool) {
+         assert(Queue.mainQueue().isCurrent())
+         
+@@ -582,7 +607,7 @@ private final class StarsContextImpl {
+         
+         self.updateDisposable = ((ton ? account.stateManager.updatedTonBalance() : account.stateManager.updatedStarsBalance())
+         |> deliverOnMainQueue).startStrict(next: { [weak self] balances in
+-            guard let self, let state = self._state, let balance = balances[self.peerId] else {
++            guard let self, let state = self.serverState, let balance = balances[self.peerId] else {
+                 return
+             }
+             self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: false))
+@@ -623,7 +648,7 @@ private final class StarsContextImpl {
+     }
+     
+     func add(balance: StarsAmount, addTransaction: Bool) {
+-        guard let state = self._state else {
++        guard let state = self.serverState else {
+             return
+         }
+         var transactions = state.transactions
+@@ -635,15 +660,20 @@ private final class StarsContextImpl {
+     }
+     
+     fileprivate func updateBalance(_ balance: StarsAmount, transactions: [StarsContext.State.Transaction]?) {
+-        guard let state = self._state else {
++        guard let state = self.serverState else {
+             return
+         }
+         self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions ?? state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading))
+     }
+-    
++
+     private func updateState(_ state: StarsContext.State) {
+-        self._state = state
+-        self._statePromise.set(.single(state))
++        self.serverState = state
++        var displayedState = state
++        if let localBalance = self.localBalance {
++            displayedState.balance = localBalance
++        }
++        self._state = displayedState
++        self._statePromise.set(.single(displayedState))
+     }
+     
+     var onUpdate: Signal<Void, NoError> {
+@@ -1137,6 +1167,21 @@ public final class StarsContext {
+             $0.add(balance: balance, addTransaction: addTransaction)
+         }
+     }
++
++    /// The balance shown instead of the server one on this device, nil when the server one is shown.
++    public var localBalance: StarsAmount? {
++        var balance: StarsAmount?
++        self.impl.syncWith { impl in
++            balance = impl.localBalance
++        }
++        return balance
++    }
++
++    public func setLocalBalance(_ balance: StarsAmount?) {
++        self.impl.with {
++            $0.setLocalBalance(balance)
++        }
++    }
+     
+     fileprivate func updateBalance(_ balance: StarsAmount, transactions: [StarsContext.State.Transaction]?) {
+         self.impl.with {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 71918a2f..aefe8f3a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -192,6 +192,7 @@ enum PeerInfoSettingsSection {
+     case stars
+     case ton
+     case wallet
++    case localBalance
+ }
+ 
+ enum PeerInfoReportType {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift
+new file mode 100644
+index 00000000..49ebfe08
+--- /dev/null
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenLocalBalance.swift
+@@ -0,0 +1,72 @@
++import Foundation
++import UIKit
++import Display
++import TelegramCore
++
++private let nanosPerGram: Int64 = 1_000_000_000
++
++private func gramText(_ value: Int64) -> String {
++    let whole = value / nanosPerGram
++    let fraction = value % nanosPerGram
++    if fraction == 0 {
++        return "\(whole)"
++    }
++    var fractionText = String(format: "%09lld", fraction)
++    while fractionText.hasSuffix("0") {
++        fractionText.removeLast()
++    }
++    return "\(whole).\(fractionText)"
++}
++
++private func normalizedNumberText(_ text: String?) -> String {
++    return (text ?? "").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: ".")
++}
++
++extension PeerInfoScreenNode {
++    func openLocalBalanceEditor() {
++        guard let controller = self.controller, let rootViewController = controller.view.window?.rootViewController else {
++            return
++        }
++        let starsContext = controller.starsContext
++        let tonContext = controller.tonContext
++
++        let alert = UIAlertController(title: "Локальный баланс", message: "Виден только на этом телефоне. Пустое поле — настоящий баланс.", preferredStyle: .alert)
++        alert.addTextField { textField in
++            textField.placeholder = "Звёзды"
++            textField.keyboardType = .numberPad
++            if let balance = starsContext?.localBalance {
++                textField.text = "\(balance.value)"
++            }
++        }
++        alert.addTextField { textField in
++            textField.placeholder = "Grams"
++            textField.keyboardType = .decimalPad
++            if let balance = tonContext?.localBalance {
++                textField.text = gramText(balance.value)
++            }
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive, handler: { _ in
++            starsContext?.setLocalBalance(nil)
++            tonContext?.setLocalBalance(nil)
++        }))
++        alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert] _ in
++            guard let fields = alert?.textFields, fields.count == 2 else {
++                return
++            }
++            let starsText = normalizedNumberText(fields[0].text)
++            if starsText.isEmpty {
++                starsContext?.setLocalBalance(nil)
++            } else if let value = Int64(starsText), value >= 0 {
++                starsContext?.setLocalBalance(StarsAmount(value: value, nanos: 0))
++            }
++            let tonText = normalizedNumberText(fields[1].text)
++            if tonText.isEmpty {
++                tonContext?.setLocalBalance(nil)
++            } else if let value = Double(tonText), value >= 0.0, value <= 1_000_000_000.0 {
++                tonContext?.setLocalBalance(StarsAmount(value: Int64((value * Double(nanosPerGram)).rounded()), nanos: 0))
++            }
++        }))
++        rootViewController.present(alert, animated: true, completion: nil)
++    }
++}
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+index ec998735..31abac86 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -301,6 +301,8 @@ extension PeerInfoScreenNode {
+             if let tonContext = self.controller?.tonContext {
+                 push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
+             }
++        case .localBalance:
++            self.openLocalBalanceEditor()
+         case .wallet:
+             guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
+                 self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index a4873696..9d3062d3 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -316,6 +316,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+             }))
+         }
+     }
++    items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 106, label: .text(""), text: "Локальный баланс", icon: PresentationResourcesSettings.stars, action: {
++        interaction.openSettings(.localBalance)
++    }))
+     if !isPremiumDisabled || context.isPremium {
+         items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 104, label: .text(""), additionalBadgeLabel: nil, text: presentationData.strings.Settings_Business, icon: PresentationResourcesSettings.business, action: {
+             interaction.openSettings(.businessSetup)
