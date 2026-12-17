@@ -1,0 +1,129 @@
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index a920b050..e2c0cce0 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -163,6 +163,22 @@ final class ModAppearance {
+         return user
+     }
+ 
++    // Puts the chosen status back should anything have saved the account's user without it, for example while
++    // the access key could not be checked.
++    static func keepStatus(transaction: Transaction, peerId: PeerId) {
++        self.lock.lock()
++        let state = self.state(peerId: peerId)
++        self.lock.unlock()
++
++        guard let status = state?.status, let user = transaction.getPeer(peerId) as? TelegramUser, user.emojiStatus != status.status, ModLicense.shared.isActive else {
++            return
++        }
++        // Saving the user applies the choice.
++        updatePeersCustom(transaction: transaction, peers: [user], update: { _, updated in
++            return updated
++        })
++    }
++
+     // What the server is told to show other users of the mod; an empty text takes it away.
+     static func publicLook(peerId: PeerId) -> String {
+         self.lock.lock()
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+index 520fe865..69709c11 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -10,6 +10,8 @@ import SwiftSignalKit
+ let localTransferStars: Int64 = 25
+ // The share each collectible adds to the chance of a successful craft.
+ let localCraftChancePermille: Int32 = 250
++// From this total chance on a local craft cannot fail.
++private let localSureCraftPermille = 900
+ 
+ private let localMintedPrefix = "m_"
+ 
+@@ -276,38 +278,6 @@ func isLocalCraftReference(accountPeerId: EnginePeer.Id, reference: StarGiftRefe
+     return false
+ }
+ 
+-private func localMessageShowsGift(_ message: Message, slug: String) -> Bool {
+-    guard let action = message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftUnique(gift, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = action.action, case let .unique(uniqueGift) = gift else {
+-        return false
+-    }
+-    return uniqueGift.slug == slug
+-}
+-
+-// Takes away everything that shows collectibles used up by a craft: their place in the profile, their service
+-// messages in the chats and, if one of them is worn, the status.
+-private func burnLocalStarGifts(transaction: Transaction, accountPeerId: EnginePeer.Id, references: [StarGiftReference], gifts: [StarGift.UniqueGift]) {
+-    var messageIds: [MessageId] = []
+-    for (reference, gift) in zip(references, gifts) {
+-        if case let .message(messageId) = reference, reference.isLocal, let message = transaction.getMessage(messageId), localMessageShowsGift(message, slug: gift.slug) {
+-            messageIds.append(messageId)
+-        }
+-    }
+-    LocalGiftStore.update(accountPeerId: accountPeerId) { items in
+-        items.removeAll(where: { item in
+-            if let reference = item.gift.reference {
+-                return references.contains(reference)
+-            }
+-            return false
+-        })
+-    }
+-    if !messageIds.isEmpty {
+-        transaction.deleteMessages(messageIds, forEachMedia: nil)
+-    }
+-    if let user = transaction.getPeer(accountPeerId) as? TelegramUser, case let .starGift(id, _, _, _, _, _, _, _, _)? = user.emojiStatus?.content, gifts.contains(where: { $0.id == id }) {
+-        ModAppearance.clearStatus(transaction: transaction, peerId: accountPeerId)
+-    }
+-}
+-
+ // Uses up to four local collectibles of one type for a chance to get one with a crafted model.
+ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
+     guard ModLicense.shared.isActive else {
+@@ -347,14 +317,12 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+     |> castError(CraftStarGiftError.self)
+     |> mapToSignal { gift, attributes -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+         let chance = gifts.reduce(0, { $0 + Int($1.craftChancePermille ?? localCraftChancePermille) })
+-        if Int.random(in: 0 ..< 1000) >= chance {
+-            return account.postbox.transaction { transaction -> Void in
+-                burnLocalStarGifts(transaction: transaction, accountPeerId: accountPeerId, references: used, gifts: gifts)
+-            }
+-            |> castError(CraftStarGiftError.self)
+-            |> mapToSignal { _ -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+-                return .fail(.craftFailed)
++        if chance < localSureCraftPermille && Int.random(in: 0 ..< 1000) >= chance {
++            // Used up collectibles leave the profile; their chat messages and a worn status stay.
++            for reference in used {
++                LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
+             }
++            return .fail(.craftFailed)
+         }
+ 
+         var models = attributes.filter { localIsCraftedModel($0) }
+@@ -372,11 +340,16 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+         let timestamp = Int32(Date().timeIntervalSince1970)
+ 
+         return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift in
+-            burnLocalStarGifts(transaction: transaction, accountPeerId: accountPeerId, references: used, gifts: gifts)
+             let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: true, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
+             let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
+             LocalGiftStore.update(accountPeerId: accountPeerId) { items in
++                items.removeAll(where: { item in
++                    if let reference = item.gift.reference {
++                        return used.contains(reference)
++                    }
++                    return false
++                })
+                 items.append(LocalGiftItem(peerId: accountPeerId.toInt64(), gift: profileGift))
+             }
+             return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index a7181edd..ace0ae4c 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -384,6 +384,7 @@ private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeer
+         return .complete()
+     }
+     let local = postbox.transaction { transaction -> (String?, [EnginePeer.Id]) in
++        ModAppearance.keepStatus(transaction: transaction, peerId: accountPeerId)
+         // People in the first chats, so that what they show appears without opening their profiles.
+         let chats = transaction.getTopChatListEntries(groupId: .root, count: 100).map({ $0.peerId }).filter({ $0.namespace == Namespaces.Peer.CloudUser })
+         return (transaction.getPeer(accountPeerId)?.addressName, chats)
