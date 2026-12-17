@@ -6,3 +6,4 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - `0004-local-buy-without-top-up.patch`: buying a collectible never opens a real Stars or Gram top-up, whatever the balance.
 - `0005-local-buy-without-payment-form.patch`: buying a collectible needs no payment form from the server, which fixes Gram listings ending in an error.
 - `0006-settings-menu.patch`: removes "Notifications and Sounds" from settings and moves the local balance into "Privacy and Security".
+- `0007-access-key.patch`: the app asks for an access key before it can be used; only the key's SHA-256 is in the source.
