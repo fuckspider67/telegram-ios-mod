@@ -3,3 +3,4 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - `0001-build-with-ios26-sdk.patch`: builds with the iOS 26.5 SDK.
 - `0002-local-balance.patch`: a Stars and Gram balance that is changed on this device only.
 - `0003-local-gifts.patch`: catalogue and collectible gifts that are "sent" on this device only, shown and pinned in profiles.
+- `0004-local-buy-without-top-up.patch`: buying a collectible never opens a real Stars or Gram top-up, whatever the balance.
