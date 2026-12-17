@@ -1,0 +1,683 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift b/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift
+new file mode 100644
+index 00000000..1fe5fae0
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/GhostModeController.swift	
+@@ -0,0 +1,132 @@
++import Foundation
++import UIKit
++import Display
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import ItemListUI
++import PresentationDataUtils
++import AccountContext
++
++private final class GhostModeArguments {
++    let toggleAll: (Bool) -> Void
++    let toggle: (ModGhostFeature, Bool) -> Void
++
++    init(toggleAll: @escaping (Bool) -> Void, toggle: @escaping (ModGhostFeature, Bool) -> Void) {
++        self.toggleAll = toggleAll
++        self.toggle = toggle
++    }
++}
++
++private enum GhostModeSection: Int32 {
++    case all
++    case features
++}
++
++private func ghostModeTitle(_ feature: ModGhostFeature) -> String {
++    switch feature {
++    case .readMessages:
++        return "Не читать сообщения"
++    case .listenedMedia:
++        return "Не отмечать голосовые"
++    case .online:
++        return "Не показывать «в сети»"
++    case .typing:
++        return "Не показывать «печатает»"
++    case .stories:
++        return "Смотреть истории тайно"
++    }
++}
++
++private enum GhostModeEntry: ItemListNodeEntry {
++    case all(Bool)
++    case allInfo
++    case feature(Int32, ModGhostFeature, Bool)
++    case featuresInfo
++
++    var section: ItemListSectionId {
++        switch self {
++        case .all, .allInfo:
++            return GhostModeSection.all.rawValue
++        case .feature, .featuresInfo:
++            return GhostModeSection.features.rawValue
++        }
++    }
++
++    var stableId: Int32 {
++        switch self {
++        case .all:
++            return 0
++        case .allInfo:
++            return 1
++        case let .feature(index, _, _):
++            return 2 + index
++        case .featuresInfo:
++            return 100
++        }
++    }
++
++    static func <(lhs: GhostModeEntry, rhs: GhostModeEntry) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! GhostModeArguments
++        switch self {
++        case let .all(value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Режим призрака", value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggleAll(value)
++            })
++        case .allInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Включает или выключает всё сразу."), sectionId: self.section)
++        case let .feature(_, feature, value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ghostModeTitle(feature), value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggle(feature, value)
++            })
++        case .featuresInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Собеседники не увидят, что ты это сделал. Ответ, реакция или голос в опросе всё равно тебя выдадут. В секретных чатах прочтение отмечается как обычно, одноразовые фото и видео тоже."), sectionId: self.section)
++        }
++    }
++}
++
++private func ghostModeEntries() -> [GhostModeEntry] {
++    var entries: [GhostModeEntry] = []
++
++    entries.append(.all(ModGhostFeature.allCases.allSatisfy({ ModSettings.ghostSetting($0) })))
++    entries.append(.allInfo)
++    for (index, feature) in ModGhostFeature.allCases.enumerated() {
++        entries.append(.feature(Int32(index), feature, ModSettings.ghostSetting(feature)))
++    }
++    entries.append(.featuresInfo)
++
++    return entries
++}
++
++func ghostModeController(context: AccountContext) -> ViewController {
++    let revision = ValuePromise<Int>(0)
++    var revisionValue = 0
++    let refresh: () -> Void = {
++        revisionValue += 1
++        revision.set(revisionValue)
++    }
++
++    let arguments = GhostModeArguments(toggleAll: { value in
++        for feature in ModGhostFeature.allCases {
++            ModSettings.setGhostSetting(value, feature: feature)
++        }
++        refresh()
++    }, toggle: { feature, value in
++        ModSettings.setGhostSetting(value, feature: feature)
++        refresh()
++    })
++
++    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
++    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Режим призрака"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: ghostModeEntries(), style: .blocks, animateChanges: false)
++
++        return (controllerState, (listState, arguments))
++    }
++
++    return ItemListController(context: context, state: signal)
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index a952a5c1..f6c80e3e 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -53,8 +53,9 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openCustomPhoneNumber: () -> Void
+     let toggleHidePhoneNumber: (Bool) -> Void
+     let toggleLocalPremium: (Bool) -> Void
++    let openGhostMode: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -83,6 +84,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openCustomPhoneNumber = openCustomPhoneNumber
+         self.toggleHidePhoneNumber = toggleHidePhoneNumber
+         self.toggleLocalPremium = toggleLocalPremium
++        self.openGhostMode = openGhostMode
+     }
+ }
+ 
+@@ -116,6 +118,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localBalance(String)
+     case hidePhoneNumber(String, Bool)
+     case localPremium(String, Bool)
++    case ghostMode(String)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+     case blockedPeers(PresentationTheme, String, String)
+@@ -153,7 +156,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -174,6 +177,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .ghostMode:
++                return -4
+             case .localPremium:
+                 return -3
+             case .localBalance:
+@@ -253,6 +258,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
+         switch lhs {
++            case let .ghostMode(text):
++                if case .ghostMode(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .localPremium(text, value):
+                 if case .localPremium(text, value) = rhs {
+                     return true
+@@ -493,6 +504,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.recentCalls, title: text, label: label, sectionId: self.section, style: .blocks, action: {
+                     arguments.openCustomPhoneNumber()
+                 })
++            case let .ghostMode(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openGhostMode()
++                })
+             case let .localPremium(text, value):
+                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                     arguments.toggleLocalPremium(value)
+@@ -730,6 +745,7 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    entries.append(.ghostMode("Режим призрака"))
+     entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
+     
+     entries.append(.localBalance("Локальный баланс"))
+@@ -1649,6 +1665,8 @@ public func privacyAndSecurityController(
+ 
+         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+         presentControllerImpl?(textAlertController(context: context, title: "Локальный Premium", text: "Закрой Telegram полностью и открой снова, чтобы изменения применились везде.\n\nРаботает только то, что выполняется на телефоне: значки приложения, оформление, премиум-разделы. То, что проверяет сервер (файлы 4 ГБ, расшифровка голосовых, увеличенные лимиты), не заработает.", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
++    }, openGhostMode: {
++        pushControllerImpl?(ghostModeController(context: context), true)
+     })
+     
+     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index 7c78a248..905c01c2 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -17,6 +17,15 @@ public enum ModLicenseStatus: Equatable {
+     case needsConnection
+ }
+ 
++/// Something ghost mode keeps other users from seeing.
++public enum ModGhostFeature: String, CaseIterable {
++    case readMessages
++    case listenedMedia
++    case online
++    case typing
++    case stories
++}
++
+ /// Display settings of the mod, kept on this device.
+ public enum ModSettings {
+     private static let hidePhoneNumberKey = "modHidePhoneNumber"
+@@ -53,29 +62,53 @@ public enum ModSettings {
+         return self.customPhoneNumber ?? ""
+     }
+ 
+-    private static let localPremiumKey = "modLocalPremium"
+-    private static let localPremiumLock = NSLock()
+-    private static var localPremiumLicense: (checked: CFAbsoluteTime, active: Bool)?
++    private static let licenseCacheLock = NSLock()
++    private static var licenseCache: (checked: CFAbsoluteTime, active: Bool)?
+ 
+-    /// Whether this device treats the account as having Telegram Premium. Telegram's servers do not know about it.
+-    public static func hasLocalPremium(peerId: EnginePeer.Id) -> Bool {
+-        guard let accounts = UserDefaults.standard.stringArray(forKey: self.localPremiumKey), accounts.contains("\(peerId.toInt64())") else {
+-            return false
+-        }
+-        // Asked for on every look at the account's peer, so the key is not verified each time.
+-        self.localPremiumLock.lock()
++    // For the settings that are asked for all the time, so the key is not verified on every look.
++    private static var isLicenseActive: Bool {
++        self.licenseCacheLock.lock()
+         defer {
+-            self.localPremiumLock.unlock()
++            self.licenseCacheLock.unlock()
+         }
+         let now = CFAbsoluteTimeGetCurrent()
+-        if let cached = self.localPremiumLicense, now - cached.checked < 30.0 {
++        if let cached = self.licenseCache, now - cached.checked < 30.0 {
+             return cached.active
+         }
+         let active = ModLicense.shared.isActive
+-        self.localPremiumLicense = (now, active)
++        self.licenseCache = (now, active)
+         return active
+     }
+ 
++    private static func ghostKey(_ feature: ModGhostFeature) -> String {
++        return "modGhost.\(feature.rawValue)"
++    }
++
++    /// Whether a ghost mode switch is on.
++    public static func ghostSetting(_ feature: ModGhostFeature) -> Bool {
++        return UserDefaults.standard.bool(forKey: self.ghostKey(feature))
++    }
++
++    /// Turns a ghost mode switch on or off.
++    public static func setGhostSetting(_ value: Bool, feature: ModGhostFeature) {
++        UserDefaults.standard.set(value, forKey: self.ghostKey(feature))
++    }
++
++    /// Whether ghost mode keeps this from being reported: the switch is on and the access key is valid.
++    public static func isGhost(_ feature: ModGhostFeature) -> Bool {
++        return self.ghostSetting(feature) && self.isLicenseActive
++    }
++
++    private static let localPremiumKey = "modLocalPremium"
++
++    /// Whether this device treats the account as having Telegram Premium. Telegram's servers do not know about it.
++    public static func hasLocalPremium(peerId: EnginePeer.Id) -> Bool {
++        guard let accounts = UserDefaults.standard.stringArray(forKey: self.localPremiumKey), accounts.contains("\(peerId.toInt64())") else {
++            return false
++        }
++        return self.isLicenseActive
++    }
++
+     /// Turns the local Premium of an account on or off.
+     public static func setLocalPremium(_ value: Bool, peerId: EnginePeer.Id) {
+         var accounts = Set(UserDefaults.standard.stringArray(forKey: self.localPremiumKey) ?? [])
+diff --git a/submodules/TelegramCore/Sources/State/AccountViewTracker.swift b/submodules/TelegramCore/Sources/State/AccountViewTracker.swift
+index f13c7f6b..fcaf28c2 100644
+--- a/submodules/TelegramCore/Sources/State/AccountViewTracker.swift
++++ b/submodules/TelegramCore/Sources/State/AccountViewTracker.swift
+@@ -960,7 +960,7 @@ public final class AccountViewTracker {
+                     
+                     if let account = self.account {
+                         let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
+-                            if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
++                            if !ModSettings.isGhost(.readMessages), let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
+                                 let request: Signal<Bool, MTRpcError>
+                                 switch inputPeer {
+                                 case .inputPeerChat, .inputPeerSelf, .inputPeerUser:
+diff --git a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
+index 8c8a4fa3..88711a01 100644
+--- a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
+@@ -17,6 +17,7 @@ private final class AccountPresenceManagerImpl {
+     private var onlineTimer: SignalKitTimer?
+     
+     private var wasOnline: Bool = false
++    private var reportedOnline: Bool = false
+     
+     init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
+         self.queue = queue
+@@ -44,7 +45,24 @@ private final class AccountPresenceManagerImpl {
+     
+     private func updatePresence(_ isOnline: Bool) {
+         let request: Signal<Api.Bool, MTRpcError>
+-        if isOnline {
++        if ModSettings.isGhost(.online) {
++            // Nothing is reported, so the last seen time stays where it was. The timer only notices the switch being turned off.
++            self.onlineTimer?.invalidate()
++            self.onlineTimer = nil
++            if isOnline {
++                let timer = SignalKitTimer(timeout: 5.0, repeat: false, completion: { [weak self] in
++                    self?.updatePresence(true)
++                }, queue: self.queue)
++                self.onlineTimer = timer
++                timer.start()
++            }
++            if !self.reportedOnline {
++                return
++            }
++            self.reportedOnline = false
++            request = self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
++        } else if isOnline {
++            self.reportedOnline = true
+             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
+                 guard let strongSelf = self else {
+                     return
+@@ -55,6 +73,7 @@ private final class AccountPresenceManagerImpl {
+             timer.start()
+             request = self.network.request(Api.functions.account.updateStatus(offline: .boolFalse))
+         } else {
++            self.reportedOnline = false
+             self.onlineTimer?.invalidate()
+             self.onlineTimer = nil
+             request = self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
+diff --git a/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift b/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift
+index b5326767..f80ceb86 100644
+--- a/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedConsumePersonalMessagesActions.swift
+@@ -253,11 +253,15 @@ func managedReadReactionOrPollVoteActions(postbox: Postbox, network: Network, st
+ 
+ private func synchronizeConsumeMessageContents(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
+     if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
+-        return network.request(Api.functions.messages.readMessageContents(id: [id.id]))
++        var request: Signal<Api.messages.AffectedMessages?, NoError> = .single(nil)
++        if !ModSettings.isGhost(.listenedMedia) {
++            request = network.request(Api.functions.messages.readMessageContents(id: [id.id]))
+             |> map(Optional.init)
+             |> `catch` { _ -> Signal<Api.messages.AffectedMessages?, NoError> in
+                 return .single(nil)
+             }
++        }
++        return request
+             |> mapToSignal { result -> Signal<Void, NoError> in
+                 if let result = result {
+                     switch result {
+@@ -288,10 +292,15 @@ private func synchronizeConsumeMessageContents(transaction: Transaction, postbox
+             }
+     } else if id.peerId.namespace == Namespaces.Peer.CloudChannel {
+         if let peer = transaction.getPeer(id.peerId), let inputChannel = apiInputChannel(peer) {
+-            return network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: [id.id]))
++            var request: Signal<Api.Bool, NoError> = .single(.boolFalse)
++            if !ModSettings.isGhost(.listenedMedia) {
++                request = network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: [id.id]))
+                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                     return .single(.boolFalse)
+-                } |> mapToSignal { result -> Signal<Void, NoError> in
++                }
++            }
++            return request
++                |> mapToSignal { result -> Signal<Void, NoError> in
+                     return postbox.transaction { transaction -> Void in
+                         transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id, action: nil)
+                         transaction.updateMessage(id, update: { currentMessage in
+diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
+index 7acc37a1..4a3da5e0 100644
+--- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
+@@ -147,6 +147,16 @@ private func requestActivity(postbox: Postbox, network: Network, accountPeerId:
+             if peerId == accountPeerId {
+                 return .complete()
+             }
++            if ModSettings.isGhost(.typing) {
++                // Speaking in a group call is what lights the speaker up for the others, not "typing".
++                var isSpeaking = false
++                if let activity = activity, case .speakingInGroupCall = activity {
++                    isSpeaking = true
++                }
++                if !isSpeaking {
++                    return .complete()
++                }
++            }
+             if let channel = peer as? TelegramChannel, case .broadcast = channel.info {
+                 if let activity = activity {
+                     switch activity {
+diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeConsumeMessageContentsOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeConsumeMessageContentsOperations.swift
+index f6df475f..f67bf5bc 100644
+--- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeConsumeMessageContentsOperations.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeConsumeMessageContentsOperations.swift
+@@ -110,8 +110,16 @@ func managedSynchronizeConsumeMessageContentOperations(postbox: Postbox, network
+ }
+ 
+ private func synchronizeConsumeMessageContents(transaction: Transaction, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeConsumeMessageContentsOperation) -> Signal<Void, NoError> {
++    var messageIds = operation.messageIds
++    if ModSettings.isGhost(.listenedMedia) {
++        // One-time media is still reported as opened: that is what makes it expire for both sides.
++        messageIds = messageIds.filter { transaction.getMessage($0)?.containsSecretMedia ?? false }
++        if messageIds.isEmpty {
++            return .complete()
++        }
++    }
+     if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
+-        return network.request(Api.functions.messages.readMessageContents(id: operation.messageIds.map { $0.id }))
++        return network.request(Api.functions.messages.readMessageContents(id: messageIds.map { $0.id }))
+         |> map(Optional.init)
+         |> `catch` { _ -> Signal<Api.messages.AffectedMessages?, NoError> in
+             return .single(nil)
+@@ -128,7 +136,7 @@ private func synchronizeConsumeMessageContents(transaction: Transaction, network
+         }
+     } else if peerId.namespace == Namespaces.Peer.CloudChannel {
+         if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer) {
+-            return network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: operation.messageIds.map { $0.id }))
++            return network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: messageIds.map { $0.id }))
+             |> map(Optional.init)
+             |> `catch` { _ -> Signal<Api.Bool?, NoError> in
+                 return .single(nil)
+diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
+index bebd6915..2973a49f 100644
+--- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
+@@ -122,6 +122,9 @@ private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager
+     guard let inputPeer = apiInputPeer(peer) else {
+         return .complete()
+     }
++    if ModSettings.isGhost(.stories) {
++        return .complete()
++    }
+     return network.request(Api.functions.stories.readStories(peer: inputPeer, maxId: operation.storyId))
+     |> `catch` { _ -> Signal<[Int32], NoError> in
+         return .single([])
+diff --git a/submodules/TelegramCore/Sources/State/PendingMessageManager.swift b/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
+index a6e71d17..c3b30314 100644
+--- a/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
++++ b/submodules/TelegramCore/Sources/State/PendingMessageManager.swift
+@@ -2315,7 +2315,16 @@ public final class PendingMessageManager {
+         }
+     }
+     
++    // Sending shows the account online, so ghost mode takes that back right away.
++    private func reportOfflineInGhostMode() {
++        if ModSettings.isGhost(.online) {
++            let _ = self.network.request(Api.functions.account.updateStatus(offline: .boolTrue)).start()
++        }
++    }
++    
+     private func applySentMessage(postbox: Postbox, stateManager: AccountStateManager, message: Message, content: PendingMessageUploadedContentAndReuploadInfo, result: Api.Updates) -> Signal<Void, NoError> {
++        self.reportOfflineInGhostMode()
++        
+         if let _ = message.peers[message.id.peerId] as? TelegramChannel {
+             for attribute in message.attributes {
+                 if let attribute = attribute as? PaidStarsMessageAttribute {
+@@ -2380,6 +2389,8 @@ public final class PendingMessageManager {
+     }
+     
+     private func applySentGroupMessages(postbox: Postbox, stateManager: AccountStateManager, messages: [Message], result: Api.Updates) -> Signal<Void, NoError> {
++        self.reportOfflineInGhostMode()
++        
+         var namespace = Namespaces.Message.Cloud
+         if let message = messages.first {
+             if let channel = message.peers[message.id.peerId] as? TelegramChannel, channel.isMonoForum {
+diff --git a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift b/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
+index 1b8617d2..20b3b14e 100644
+--- a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
++++ b/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
+@@ -206,6 +206,11 @@ private func validatePeerReadState(network: Network, postbox: Postbox, stateMana
+                             if case let .idBased(updatedMaxIncomingReadId, _, _, updatedCount, updatedMarkedUnread) = readState {
+                                 if updatedCount != 0 || updatedMarkedUnread {
+                                     if localMaxIncomingReadId > updatedMaxIncomingReadId {
++                                        // In ghost mode the server is never told, so it stays behind for good.
++                                        if ModSettings.isGhost(.readMessages) {
++                                            transaction.confirmSynchronizedIncomingReadState(peerId)
++                                            return nil
++                                        }
+                                         return .retry
+                                     }
+                                 }
+@@ -285,12 +290,15 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
+                 let (channelId, accessHash) = (inputPeerChannelData.channelId, inputPeerChannelData.accessHash)
+                 switch readState {
+                 case let .idBased(maxIncomingReadId, _, _, _, markedUnread):
+-                    var pushSignal: Signal<Void, NoError> = network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: channelId, accessHash: accessHash)), maxId: maxIncomingReadId))
+-                    |> `catch` { _ -> Signal<Api.Bool, NoError> in
+-                        return .complete()
+-                    }
+-                    |> mapToSignal { _ -> Signal<Void, NoError> in
+-                        return .complete()
++                    var pushSignal: Signal<Void, NoError> = .complete()
++                    if !ModSettings.isGhost(.readMessages) {
++                        pushSignal = network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: channelId, accessHash: accessHash)), maxId: maxIncomingReadId))
++                        |> `catch` { _ -> Signal<Api.Bool, NoError> in
++                            return .complete()
++                        }
++                        |> mapToSignal { _ -> Signal<Void, NoError> in
++                            return .complete()
++                        }
+                     }
+                     if markedUnread {
+                         pushSignal = pushSignal
+@@ -315,20 +323,23 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
+             default:
+                 switch readState {
+                 case let .idBased(maxIncomingReadId, _, _, _, markedUnread):
+-                    var pushSignal: Signal<Void, NoError> = network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId))
+-                    |> map(Optional.init)
+-                    |> `catch` { _ -> Signal<Api.messages.AffectedMessages?, NoError> in
+-                        return .single(nil)
+-                    }
+-                    |> mapToSignal { result -> Signal<Void, NoError> in
+-                        if let result = result {
+-                            switch result {
+-                                case let .affectedMessages(affectedMessagesData):
+-                                    let (pts, ptsCount) = (affectedMessagesData.pts, affectedMessagesData.ptsCount)
+-                                    stateManager.addUpdateGroups([.updatePts(pts: pts, ptsCount: ptsCount)])
++                    var pushSignal: Signal<Void, NoError> = .complete()
++                    if !ModSettings.isGhost(.readMessages) {
++                        pushSignal = network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId))
++                        |> map(Optional.init)
++                        |> `catch` { _ -> Signal<Api.messages.AffectedMessages?, NoError> in
++                            return .single(nil)
++                        }
++                        |> mapToSignal { result -> Signal<Void, NoError> in
++                            if let result = result {
++                                switch result {
++                                    case let .affectedMessages(affectedMessagesData):
++                                        let (pts, ptsCount) = (affectedMessagesData.pts, affectedMessagesData.ptsCount)
++                                        stateManager.addUpdateGroups([.updatePts(pts: pts, ptsCount: ptsCount)])
++                                }
+                             }
++                            return .complete()
+                         }
+-                        return .complete()
+                     }
+ 
+                     if markedUnread {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift
+index 44c3aee5..5bf3147c 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift
+@@ -210,11 +210,15 @@ func _internal_toggleForumThreadUnreadMarkInteractively(transaction: Transaction
+             
+             if peer.isForum {
+                 if let inputPeer = apiInputPeer(peer) {
+-                    let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: threadId), readMaxId: messageIndex.id.id)).start()
++                    if !ModSettings.isGhost(.readMessages) {
++                        let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: threadId), readMaxId: messageIndex.id.id)).start()
++                    }
+                 }
+             } else if peer.isMonoForum {
+                 if let inputPeer = apiInputPeer(peer), let subPeer = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer) {
+-                    let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                    if !ModSettings.isGhost(.readMessages) {
++                        let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                    }
+                 }
+             }
+         }
+@@ -246,11 +250,15 @@ func _internal_markForumThreadAsReadInteractively(transaction: Transaction, netw
+         
+         if peer.isForum {
+             if let inputPeer = apiInputPeer(peer) {
+-                let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: threadId), readMaxId: messageIndex.id.id)).start()
++                if !ModSettings.isGhost(.readMessages) {
++                    let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: threadId), readMaxId: messageIndex.id.id)).start()
++                }
+             }
+         } else if peer.isMonoForum {
+             if let inputPeer = apiInputPeer(peer), let subPeer = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer) {
+-                let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                if !ModSettings.isGhost(.readMessages) {
++                    let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                }
+             }
+         }
+     }
+@@ -288,11 +296,15 @@ func _internal_togglePeerUnreadMarkInteractively(transaction: Transaction, netwo
+                 
+                 if peer.isForum {
+                     if let inputPeer = apiInputPeer(peer) {
+-                        let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: item.threadId), readMaxId: messageIndex.id.id)).start()
++                        if !ModSettings.isGhost(.readMessages) {
++                            let _ = network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: item.threadId), readMaxId: messageIndex.id.id)).start()
++                        }
+                     }
+                 } else if peer.isMonoForum {
+                     if let inputPeer = apiInputPeer(peer), let subPeer = transaction.getPeer(PeerId(item.threadId)).flatMap(apiInputPeer) {
+-                        let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                        if !ModSettings.isGhost(.readMessages) {
++                            let _ = network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeer, maxId: messageIndex.id.id)).start()
++                        }
+                     }
+                 }
+             }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
+index 7d2937cd..bae05b1d 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
+@@ -6,6 +6,9 @@ import MtProtoKit
+ 
+ 
+ func _internal_markAllChatsAsRead(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
++    if ModSettings.isGhost(.readMessages) {
++        return .complete()
++    }
+     return network.request(Api.functions.messages.getDialogUnreadMarks(flags: 0, parentPeer: nil))
+     |> map(Optional.init)
+     |> `catch` { _ -> Signal<[Api.DialogPeer]?, NoError> in
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift
+index 965080ed..cd805414 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift
+@@ -477,7 +477,8 @@ private class ReplyThreadHistoryContextImpl {
+                 }
+             }
+ 
+-            if let subPeerId {
++            if ModSettings.isGhost(.readMessages) {
++            } else if let subPeerId {
+                 let signal = strongSelf.account.network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeerId, maxId: messageIndex.id.id))
+                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                     return .single(.boolFalse)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
+index fc104f5f..5f4e17e4 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
+@@ -2079,6 +2079,9 @@ func _internal_markStoryAsSeen(account: Account, peerId: PeerId, id: Int32, asPi
+             guard let inputPeer = inputPeer else {
+                 return .complete()
+             }
++            if ModSettings.isGhost(.stories) {
++                return .complete()
++            }
+             
+             #if DEBUG && false
+             if "".isEmpty {

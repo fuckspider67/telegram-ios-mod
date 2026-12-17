@@ -13,3 +13,4 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - `0011-custom-phone-number.patch`: "Свой номер" in "Privacy and Security" shows a chosen number, +888 included, in the account's own profile on this device.
 - `0012-share-custom-phone-number.patch`: the chosen number also shows in that profile for other users of the mod, passed through the owner's server.
 - `0013-upgrade-craft-transfer-premium.patch`: local gifts can be upgraded and local collectibles crafted, passing one on takes 25 local Stars, and "Локальный Premium" in "Privacy and Security" makes this device treat the account as Premium.
+- `0014-ghost-mode.patch`: "Режим призрака" in "Privacy and Security" stops the app reporting read messages, played voice messages, online status, typing and viewed stories, each with its own switch.
