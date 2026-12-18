@@ -1,0 +1,181 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index a3337b88..06b53710 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -53,11 +53,12 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openCustomPhoneNumber: () -> Void
+     let toggleHidePhoneNumber: (Bool) -> Void
+     let toggleLocalPremium: (Bool) -> Void
++    let toggleAvatarGifts: (Bool) -> Void
+     let openGhostMode: () -> Void
+     let openModExtras: () -> Void
+     let openModCatalog: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, toggleAvatarGifts: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -86,6 +87,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openCustomPhoneNumber = openCustomPhoneNumber
+         self.toggleHidePhoneNumber = toggleHidePhoneNumber
+         self.toggleLocalPremium = toggleLocalPremium
++        self.toggleAvatarGifts = toggleAvatarGifts
+         self.openGhostMode = openGhostMode
+         self.openModExtras = openModExtras
+         self.openModCatalog = openModCatalog
+@@ -122,6 +124,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case localBalance(String)
+     case hidePhoneNumber(String, Bool)
+     case localPremium(String, Bool)
++    case avatarGifts(String, Bool)
+     case ghostMode(String)
+     case modExtras(String)
+     case modCatalog(String)
+@@ -162,7 +165,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .modCatalog, .modExtras, .ghostMode, .localPremium, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .modCatalog, .modExtras, .ghostMode, .localPremium, .avatarGifts, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -183,6 +186,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .avatarGifts:
++                return -7
+             case .modCatalog:
+                 return -6
+             case .modExtras:
+@@ -310,6 +315,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 } else {
+                     return false
+                 }
++            case let .avatarGifts(text, value):
++                if case .avatarGifts(text, value) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .privacyHeader(lhsTheme, lhsText):
+                 if case let .privacyHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                     return true
+@@ -546,6 +557,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                     arguments.toggleHidePhoneNumber(value)
+                 })
++            case let .avatarGifts(text, value):
++                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
++                    arguments.toggleAvatarGifts(value)
++                })
+             case let .privacyHeader(_, text):
+                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+             case let .blockedPeers(_, text, value):
+@@ -775,6 +790,8 @@ private func privacyAndSecurityControllerEntries(
+ ) -> [PrivacyAndSecurityEntry] {
+     var entries: [PrivacyAndSecurityEntry] = []
+     
++    // The entries are ordered by their stable ids, so this one comes first.
++    entries.append(.avatarGifts("Подарки вокруг аватара", ModSettings.avatarGifts))
+     entries.append(.modCatalog("Каталог подарков"))
+     entries.append(.modExtras("Функции мода"))
+     entries.append(.ghostMode("Режим призрака"))
+@@ -1697,6 +1714,8 @@ public func privacyAndSecurityController(
+ 
+         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+         presentControllerImpl?(textAlertController(context: context, title: "Локальный Premium", text: "Закрой Telegram полностью и открой снова, чтобы изменения применились везде.\n\nРаботает только то, что выполняется на телефоне: значки приложения, оформление, премиум-разделы. То, что проверяет сервер (файлы 4 ГБ, расшифровка голосовых, увеличенные лимиты), не заработает.", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
++    }, toggleAvatarGifts: { value in
++        ModSettings.avatarGifts = value
+     }, openGhostMode: {
+         pushControllerImpl?(ghostModeController(context: context), true)
+     }, openModExtras: {
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index cb922f4b..2a1c2bdd 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -56,6 +56,18 @@ public enum ModSettings {
+         }
+     }
+ 
++    private static let avatarGiftsKey = "modAvatarGifts"
++
++    /// Whether the pinned collectibles of a profile float around its avatar. On unless the user turned it off.
++    public static var avatarGifts: Bool {
++        get {
++            return (UserDefaults.standard.object(forKey: self.avatarGiftsKey) as? Bool) ?? true
++        }
++        set {
++            UserDefaults.standard.set(newValue, forKey: self.avatarGiftsKey)
++        }
++    }
++
+     private static let customPhoneNumberKey = "modCustomPhoneNumber"
+ 
+     /// The number, as digits starting with the country code, that is shown in place of the account's own one, or nil.
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
+index 63f0d693..5b443b73 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
+@@ -303,9 +303,15 @@ public final class PeerInfoGiftsCoverComponent: Component {
+                         return false
+                     }
+                     self.gifts = pinnedGifts
+-                    
++
+                     if !self.isUpdating {
+                         self.state?.updated(transition: .spring(duration: 0.4))
++                    } else {
++                        // Gifts that are already known (the ones kept on this device) arrive while the first layout is
++                        // still running, after the icon positions were worked out for an empty list: lay out again.
++                        Queue.mainQueue().async { [weak self] in
++                            self?.state?.updated(transition: .spring(duration: 0.4))
++                        }
+                     }
+                 })
+             }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 14ce50c6..bc3e3830 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -2544,7 +2544,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             }
+         }
+         
+-        if let profileGiftsContext, let peer {
++        if ModSettings.avatarGifts, let profileGiftsContext, let peer {
+             let giftsCoverSize = self.giftsCover.update(
+                 transition: ComponentTransition(transition),
+                 component: AnyComponent(PeerInfoGiftsCoverComponent(
+@@ -2592,8 +2592,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                     }
+                 }
+             }
++        } else if !ModSettings.avatarGifts, let giftsCoverView = self.giftsCover.view, giftsCoverView.superview != nil {
++            // Turned off in Privacy and Security.
++            giftsCoverView.removeFromSuperview()
+         }
+-        
++
+         let edgeEffectHeight: CGFloat = 60.0
+         var edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: -50.0), size: CGSize(width: backgroundFrame.width, height: navigationHeight + 18.0 + 50.0))
+         edgeEffectFrame.origin.y += floorToScreenPixels(realAreaExpansionFraction * 50.0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 6356522b..05f14958 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -7091,10 +7091,8 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
+     override public func viewWillAppear(_ animated: Bool) {
+         super.viewWillAppear(animated)
+         
+-        // The shown phone number may have changed on the privacy screen.
+-        if self.isSettings || self.isMyProfile {
+-            self.requestLayout(transition: .immediate)
+-        }
++        // The shown phone number and the gifts around the avatar may have changed on the privacy screen.
++        self.requestLayout(transition: .immediate)
+     }
+     
+     override public func viewDidAppear(_ animated: Bool) {
