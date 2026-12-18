@@ -1,0 +1,525 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift
+index 423e12d2..40906ea4 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
+@@ -16,8 +16,12 @@ private final class ModExtrasArguments {
+     let restoreBackup: () -> Void
+     let editUsernames: () -> Void
+     let editMusic: () -> Void
++    let createGift: () -> Void
++    let exportDeleted: () -> Void
+ 
+-    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void) {
++    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void, createGift: @escaping () -> Void, exportDeleted: @escaping () -> Void) {
++        self.createGift = createGift
++        self.exportDeleted = exportDeleted
+         self.toggle = toggle
+         self.editUsernames = editUsernames
+         self.editMusic = editMusic
+@@ -31,6 +35,7 @@ private enum ModExtrasSection: Int32 {
+     case view
+     case look
+     case profile
++    case tools
+     case backup
+ }
+ 
+@@ -51,6 +56,9 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+     case usernames(String)
+     case music(String)
+     case profileInfo
++    case createGift
++    case exportDeleted
++    case toolsInfo
+     case backupHeader
+     case saveBackup
+     case restoreBackup
+@@ -64,6 +72,8 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ModExtrasSection.look.rawValue
+         case .usernames, .music, .profileInfo:
+             return ModExtrasSection.profile.rawValue
++        case .createGift, .exportDeleted, .toolsInfo:
++            return ModExtrasSection.tools.rawValue
+         case .backupHeader, .saveBackup, .restoreBackup, .backupInfo:
+             return ModExtrasSection.backup.rawValue
+         }
+@@ -85,14 +95,20 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return 104
+         case .profileInfo:
+             return 105
+-        case .backupHeader:
++        case .createGift:
+             return 106
+-        case .saveBackup:
++        case .exportDeleted:
+             return 107
+-        case .restoreBackup:
++        case .toolsInfo:
+             return 108
+-        case .backupInfo:
++        case .backupHeader:
+             return 109
++        case .saveBackup:
++            return 110
++        case .restoreBackup:
++            return 111
++        case .backupInfo:
++            return 112
+         }
+     }
+ 
+@@ -125,6 +141,16 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             })
+         case .profileInfo:
+             return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы и трек видны на твоём профиле тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется."), sectionId: self.section)
++        case .createGift:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Создать свой NFT", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.createGift()
++            })
++        case .exportDeleted:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Выгрузить удалённые сообщения", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.exportDeleted()
++            })
++        case .toolsInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("NFT собирается из подарка, модели, узора, фона и номера. Он появляется в твоём профиле, передаётся за 25 ⭐, и его видят друзья с модом. В файл попадают удалённые сообщения, сохранённые после включения этой функции."), sectionId: self.section)
+         case .backupHeader:
+             return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЗЕРВНАЯ КОПИЯ", sectionId: self.section)
+         case .saveBackup:
+@@ -158,6 +184,10 @@ private func modExtrasEntries(accountPeerId: EnginePeer.Id) -> [ModExtrasEntry]
+     entries.append(.music(music?.title ?? ""))
+     entries.append(.profileInfo)
+ 
++    entries.append(.createGift)
++    entries.append(.exportDeleted)
++    entries.append(.toolsInfo)
++
+     entries.append(.backupHeader)
+     entries.append(.saveBackup)
+     entries.append(.restoreBackup)
+@@ -238,6 +268,20 @@ func modExtrasController(context: AccountContext) -> ViewController {
+         if let rootViewController = rootViewControllerImpl?() {
+             presentProfileMusicEditor(context: context, rootViewController: rootViewController, completion: refresh)
+         }
++    }, createGift: {
++        if let rootViewController = rootViewControllerImpl?() {
++            presentModGiftBuilder(context: context, rootViewController: rootViewController)
++        }
++    }, exportDeleted: {
++        let _ = (ModSettings.exportDeletedMessages(account: context.account)
++        |> deliverOnMainQueue).startStandalone(next: { url in
++            guard let url else {
++                presentAlertImpl?("Удалённые сообщения", "Пока нечего выгружать. Сохраняются сообщения, удалённые после включения «Удалённые сообщения» в режиме призрака, пока приложение открыто или получает обновления.")
++                return
++            }
++            let activityController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++            context.sharedContext.applicationBindings.presentNativeController(activityController)
++        })
+     })
+ 
+     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModGiftBuilder.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModGiftBuilder.swift
+new file mode 100644
+index 00000000..d67496b3
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModGiftBuilder.swift	
+@@ -0,0 +1,148 @@
++import Foundation
++import UIKit
++import SwiftSignalKit
++import TelegramCore
++import AccountContext
++
++private func rarityText(_ rarity: StarGift.UniqueGift.Attribute.Rarity) -> String {
++    switch rarity {
++    case let .permille(value):
++        return String(format: "%.1f%%", Double(value) / 10.0)
++    case .uncommon:
++        return "необычный"
++    case .rare:
++        return "редкий"
++    case .epic:
++        return "эпический"
++    case .legendary:
++        return "легендарный"
++    }
++}
++
++private func presentChoice(rootViewController: UIViewController, title: String, options: [(String, () -> Void)]) {
++    let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
++    for (text, action) in options {
++        sheet.addAction(UIAlertAction(title: text, style: .default, handler: { _ in
++            action()
++        }))
++    }
++    sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    if let popover = sheet.popoverPresentationController {
++        popover.sourceView = rootViewController.view
++        popover.sourceRect = CGRect(x: rootViewController.view.bounds.midX, y: rootViewController.view.bounds.midY, width: 1.0, height: 1.0)
++        popover.permittedArrowDirections = []
++    }
++    rootViewController.present(sheet, animated: true, completion: nil)
++}
++
++private func presentNotice(rootViewController: UIViewController, title: String, message: String) {
++    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
++    alert.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
++
++// Puts together a collectible step by step: the gift, then its model, pattern, backdrop and number.
++func presentModGiftBuilder(context: AccountContext, rootViewController: UIViewController) {
++    let _ = (context.engine.payments.modUpgradableStarGifts()
++    |> deliverOnMainQueue).startStandalone(next: { [weak rootViewController] gifts in
++        guard let rootViewController else {
++            return
++        }
++        if gifts.isEmpty {
++            presentNotice(rootViewController: rootViewController, title: "Подарки не загружены", message: "Открой любой чат, нажми «Подарок», дождись списка и попробуй снова.")
++            return
++        }
++        let sorted = gifts.sorted(by: { ($0.title ?? "") < ($1.title ?? "") })
++        presentChoice(rootViewController: rootViewController, title: "1/5 Подарок", options: sorted.map { gift in
++            return (gift.title ?? "Подарок", { [weak rootViewController] in
++                guard let rootViewController else {
++                    return
++                }
++                chooseParts(context: context, rootViewController: rootViewController, gift: gift)
++            })
++        })
++    })
++}
++
++private func chooseParts(context: AccountContext, rootViewController: UIViewController, gift: StarGift.Gift) {
++    let _ = (context.engine.payments.modStarGiftAttributes(giftId: gift.id)
++    |> deliverOnMainQueue).startStandalone(next: { [weak rootViewController] attributes in
++        guard let rootViewController else {
++            return
++        }
++        var models: [(String, Int64)] = []
++        var patterns: [(String, Int64)] = []
++        var backdrops: [(String, Int32)] = []
++        for attribute in attributes {
++            switch attribute {
++            case let .model(name, file, rarity, crafted):
++                if !crafted {
++                    models.append(("\(name) · \(rarityText(rarity))", file.fileId.id))
++                }
++            case let .pattern(name, file, rarity):
++                patterns.append(("\(name) · \(rarityText(rarity))", file.fileId.id))
++            case let .backdrop(name, id, _, _, _, _, rarity):
++                backdrops.append(("\(name) · \(rarityText(rarity))", id))
++            case .originalInfo:
++                break
++            }
++        }
++        if models.isEmpty || patterns.isEmpty || backdrops.isEmpty {
++            presentNotice(rootViewController: rootViewController, title: "Не получилось", message: "Не удалось загрузить модели этого подарка. Проверь интернет и попробуй снова.")
++            return
++        }
++        presentChoice(rootViewController: rootViewController, title: "2/5 Модель", options: models.map { model in
++            return (model.0, { [weak rootViewController] in
++                guard let rootViewController else {
++                    return
++                }
++                presentChoice(rootViewController: rootViewController, title: "3/5 Узор", options: patterns.map { pattern in
++                    return (pattern.0, { [weak rootViewController] in
++                        guard let rootViewController else {
++                            return
++                        }
++                        presentChoice(rootViewController: rootViewController, title: "4/5 Фон", options: backdrops.map { backdrop in
++                            return (backdrop.0, { [weak rootViewController] in
++                                guard let rootViewController else {
++                                    return
++                                }
++                                chooseNumber(context: context, rootViewController: rootViewController, gift: gift, modelId: model.1, patternId: pattern.1, backdropId: backdrop.1)
++                            })
++                        })
++                    })
++                })
++            })
++        })
++    })
++}
++
++private func chooseNumber(context: AccountContext, rootViewController: UIViewController, gift: StarGift.Gift, modelId: Int64, patternId: Int64, backdropId: Int32) {
++    let alert = UIAlertController(title: "5/5 Номер", message: "Число от 1 до 1 000 000. Например 777 или 1.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "Номер"
++        textField.keyboardType = .numberPad
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Создать", style: .default, handler: { [weak alert, weak rootViewController] _ in
++        let text = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: " ", with: "")
++        guard let rootViewController else {
++            return
++        }
++        guard let number = Int32(text), number >= 1, number <= 1_000_000 else {
++            presentNotice(rootViewController: rootViewController, title: "Номер не подходит", message: "Нужно число от 1 до 1 000 000.")
++            return
++        }
++        let _ = (context.engine.payments.createModStarGift(giftId: gift.id, modelId: modelId, patternId: patternId, backdropId: backdropId, number: number)
++        |> deliverOnMainQueue).startStandalone(next: { [weak rootViewController] created in
++            guard let rootViewController else {
++                return
++            }
++            if created != nil {
++                presentNotice(rootViewController: rootViewController, title: "Готово", message: "NFT лежит в твоём профиле. Передать его можно за 25 ⭐, друзья с модом тоже его увидят.")
++            } else {
++                presentNotice(rootViewController: rootViewController, title: "Не получилось", message: "Не удалось создать NFT. Попробуй ещё раз.")
++            }
++        })
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
+diff --git a/submodules/TelegramCore/Sources/ModSavedMessages.swift b/submodules/TelegramCore/Sources/ModSavedMessages.swift
+index c68ee782..bc6c7867 100644
+--- a/submodules/TelegramCore/Sources/ModSavedMessages.swift
++++ b/submodules/TelegramCore/Sources/ModSavedMessages.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import Postbox
++import SwiftSignalKit
+ 
+ /// What the mod keeps about a message: that the server reported it deleted, and the texts it had before being edited.
+ public final class ModMessageHistoryAttribute: MessageAttribute {
+@@ -35,18 +36,156 @@ private func modHistory(_ attributes: [MessageAttribute]) -> ModMessageHistoryAt
+     return nil
+ }
+ 
++// The ids of the messages kept after being deleted, so that they can be found again without going through every chat.
++private enum ModDeletedIndex {
++    private static let lock = NSLock()
++    private static let key = "modDeletedIndex"
++    private static let maximumCount = 5000
++
++    static func add(_ ids: [MessageId]) {
++        if ids.isEmpty {
++            return
++        }
++        self.lock.lock()
++        var list = UserDefaults.standard.array(forKey: self.key) as? [[Int64]] ?? []
++        for id in ids {
++            list.append([id.peerId.toInt64(), Int64(id.namespace), Int64(id.id)])
++        }
++        if list.count > self.maximumCount {
++            list.removeFirst(list.count - self.maximumCount)
++        }
++        UserDefaults.standard.set(list, forKey: self.key)
++        self.lock.unlock()
++    }
++
++    static func all() -> [MessageId] {
++        self.lock.lock()
++        let list = UserDefaults.standard.array(forKey: self.key) as? [[Int64]] ?? []
++        self.lock.unlock()
++        var result: [MessageId] = []
++        var seen = Set<MessageId>()
++        for item in list where item.count == 3 {
++            let id = MessageId(peerId: PeerId(item[0]), namespace: Int32(truncatingIfNeeded: item[1]), id: Int32(truncatingIfNeeded: item[2]))
++            if seen.insert(id).inserted {
++                result.append(id)
++            }
++        }
++        return result
++    }
++}
++
++private func modMediaDescription(_ media: [Media]) -> [String] {
++    var result: [String] = []
++    for item in media {
++        if item is TelegramMediaImage {
++            result.append("фото")
++        } else if let file = item as? TelegramMediaFile {
++            var text = "файл"
++            for attribute in file.attributes {
++                switch attribute {
++                case let .Audio(isVoice, _, _, _, _):
++                    text = isVoice ? "голосовое сообщение" : "аудио"
++                case .Video:
++                    text = file.isInstantVideo ? "кружок" : "видео"
++                case .Sticker:
++                    text = "стикер"
++                case .Animated:
++                    text = "анимация"
++                default:
++                    break
++                }
++            }
++            if let fileName = file.fileName, text == "файл" {
++                text += " \(fileName)"
++            }
++            result.append(text)
++        } else if item is TelegramMediaMap {
++            result.append("геопозиция")
++        } else if item is TelegramMediaContact {
++            result.append("контакт")
++        } else if item is TelegramMediaPoll {
++            result.append("опрос")
++        }
++    }
++    return result
++}
++
++public extension ModSettings {
++    /// Writes the messages kept after being deleted, with the edits they had, into one text file. Nil when there
++    /// are none.
++    static func exportDeletedMessages(account: Account) -> Signal<URL?, NoError> {
++        return account.postbox.transaction { transaction -> URL? in
++            var messages: [Message] = []
++            for id in ModDeletedIndex.all() {
++                if let message = transaction.getMessage(id), modHistory(message.attributes)?.isDeleted == true {
++                    messages.append(message)
++                }
++            }
++            if messages.isEmpty {
++                return nil
++            }
++            messages.sort(by: { $0.timestamp < $1.timestamp })
++
++            let formatter = DateFormatter()
++            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
++            var text = "Удалённые сообщения: \(messages.count)\n\n"
++            for message in messages {
++                let chatTitle = message.peers[message.id.peerId].flatMap({ EnginePeer($0).debugDisplayTitle }) ?? "?"
++                let authorTitle: String
++                if !message.flags.contains(.Incoming) {
++                    authorTitle = "Я"
++                } else {
++                    authorTitle = message.author.flatMap({ EnginePeer($0).debugDisplayTitle }) ?? chatTitle
++                }
++                text += "[\(formatter.string(from: Date(timeIntervalSince1970: Double(message.timestamp))))] \(chatTitle) — \(authorTitle)\n"
++                if !message.text.isEmpty {
++                    text += "\(message.text)\n"
++                }
++                let media = modMediaDescription(message.media)
++                if !media.isEmpty {
++                    text += "(\(media.joined(separator: ", ")))\n"
++                }
++                if let history = modHistory(message.attributes), !history.previousTexts.isEmpty {
++                    text += "Прошлые версии:\n"
++                    for (index, previous) in history.previousTexts.enumerated() {
++                        var line = "  - \(previous)"
++                        if index < history.previousDates.count {
++                            line = "  - [\(formatter.string(from: Date(timeIntervalSince1970: Double(history.previousDates[index]))))] \(previous)"
++                        }
++                        text += "\(line)\n"
++                    }
++                }
++                text += "\n"
++            }
++
++            let url = URL(fileURLWithPath: NSTemporaryDirectory() + "deleted-messages.txt")
++            do {
++                try text.write(to: url, atomically: true, encoding: .utf8)
++            } catch {
++                return nil
++            }
++            return url
++        }
++    }
++}
++
+ // Marks the messages the server reports deleted instead of removing them. Returns the ids that are still to be removed.
+ func modKeepDeletedMessages(transaction: Transaction, ids: [MessageId]) -> [MessageId] {
+     if !ModSettings.isSaving(.deletedMessages) {
+         return ids
+     }
+     var remaining: [MessageId] = []
++    var kept: [MessageId] = []
++    defer {
++        ModDeletedIndex.add(kept)
++    }
+     for id in ids {
+         // Scheduled and other local messages are removed as part of normal work.
+         if id.namespace != Namespaces.Message.Cloud || transaction.getMessage(id) == nil {
+             remaining.append(id)
+             continue
+         }
++        kept.append(id)
+         transaction.updateMessage(id, update: { currentMessage in
+             var storeForwardInfo: StoreMessageForwardInfo?
+             if let forwardInfo = currentMessage.forwardInfo {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+index e659dc1f..7a6233e1 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -267,6 +267,53 @@ func _internal_upgradeLocalStarGift(account: Account, reference: StarGiftReferen
+     }
+ }
+ 
++// The gifts of the catalog that can become collectibles.
++func _internal_modUpgradableStarGifts(postbox: Postbox) -> Signal<[StarGift.Gift], NoError> {
++    return _internal_cachedStarGifts(postbox: postbox)
++    |> take(1)
++    |> map { list -> [StarGift.Gift] in
++        var result: [StarGift.Gift] = []
++        for item in list?.items ?? [] {
++            if case let .generic(gift) = item, gift.upgradeStars != nil {
++                result.append(gift)
++            }
++        }
++        return result
++    }
++}
++
++// The models, patterns and backdrops a collectible of this gift can have.
++func _internal_modStarGiftAttributes(account: Account, giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute], NoError> {
++    return localUpgradeAttributes(postbox: account.postbox, network: account.network, giftId: giftId)
++}
++
++// A collectible put together by hand: the chosen gift, model, pattern, backdrop and number. It goes into the
++// account's own profile and is shared like any other local collectible.
++func _internal_createModStarGift(account: Account, giftId: Int64, modelId: Int64, patternId: Int64, backdropId: Int32, number: Int32) -> Signal<ProfileGiftsContext.State.StarGift?, NoError> {
++    guard ModLicense.shared.isActive, number > 0, number <= 1_000_000 else {
++        return .single(nil)
++    }
++    let accountPeerId = account.peerId
++    return combineLatest(
++        localCatalogGift(postbox: account.postbox, giftId: giftId),
++        localUpgradeAttributes(postbox: account.postbox, network: account.network, giftId: giftId)
++    )
++    |> take(1)
++    |> mapToSignal { gift, attributes -> Signal<ProfileGiftsContext.State.StarGift?, NoError> in
++        guard let gift, let model = attributes.first(where: { localModelFileId($0) == modelId }), let pattern = attributes.first(where: { localPatternFileId($0) == patternId }), let backdrop = attributes.first(where: { localBackdropId($0) == backdropId }), let uniqueGift = localMintedGift(gift: gift, model: model, pattern: pattern, backdrop: backdrop, number: number, ownerId: accountPeerId, originalInfo: nil) else {
++            return .single(nil)
++        }
++        let timestamp = Int32(Date().timeIntervalSince1970)
++        return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift? in
++            let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: false, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
++            let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
++            let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
++            LocalGiftStore.add(accountPeerId: accountPeerId, peerId: accountPeerId, gift: profileGift)
++            return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
++        }
++    }
++}
++
+ // Whether crafting with this reference has to happen on this device.
+ func isLocalCraftReference(accountPeerId: EnginePeer.Id, reference: StarGiftReference) -> Bool {
+     if reference.isLocal {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
+index 05f1eaec..72b99dd6 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/TelegramEnginePayments.swift
+@@ -197,6 +197,21 @@ public extension TelegramEngine {
+             return _internal_buyModCatalogStarGift(account: self.account, giftId: giftId)
+         }
+         
++        /// The gifts of the catalog that can become collectibles.
++        public func modUpgradableStarGifts() -> Signal<[StarGift.Gift], NoError> {
++            return _internal_modUpgradableStarGifts(postbox: self.account.postbox)
++        }
++
++        /// The models, patterns and backdrops a collectible of this gift can have.
++        public func modStarGiftAttributes(giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute], NoError> {
++            return _internal_modStarGiftAttributes(account: self.account, giftId: giftId)
++        }
++
++        /// Puts a collectible with the chosen parts into the account's own profile; nil if it cannot be made.
++        public func createModStarGift(giftId: Int64, modelId: Int64, patternId: Int64, backdropId: Int32, number: Int32) -> Signal<ProfileGiftsContext.State.StarGift?, NoError> {
++            return _internal_createModStarGift(account: self.account, giftId: giftId, modelId: modelId, patternId: patternId, backdropId: backdropId, number: number)
++        }
++
+         public func starGiftUpgradePreview(giftId: Int64) -> Signal<StarGiftUpgradePreview?, NoError> {
+             return _internal_starGiftUpgradePreview(account: self.account, giftId: giftId)
+         }
