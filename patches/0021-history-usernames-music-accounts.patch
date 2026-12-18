@@ -1,0 +1,912 @@
+diff --git a/submodules/AccountUtils/Sources/AccountUtils.swift b/submodules/AccountUtils/Sources/AccountUtils.swift
+index 44d09f56..1a79f7b4 100644
+--- a/submodules/AccountUtils/Sources/AccountUtils.swift
++++ b/submodules/AccountUtils/Sources/AccountUtils.swift
+@@ -4,8 +4,8 @@ import TelegramCore
+ import TelegramUIPreferences
+ import AccountContext
+ 
+-public let maximumNumberOfAccounts = 3
+-public let maximumPremiumNumberOfAccounts = 4
++public let maximumNumberOfAccounts = 5
++public let maximumPremiumNumberOfAccounts = 5
+ 
+ public func activeAccountsAndPeers(context: AccountContext, includePrimary: Bool = false) -> Signal<((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)]), NoError> {
+     let sharedContext = context.sharedContext
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift
+index f1f45d38..423e12d2 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
+@@ -14,9 +14,13 @@ private final class ModExtrasArguments {
+     let resetLook: () -> Void
+     let saveBackup: () -> Void
+     let restoreBackup: () -> Void
++    let editUsernames: () -> Void
++    let editMusic: () -> Void
+ 
+-    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void) {
++    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void) {
+         self.toggle = toggle
++        self.editUsernames = editUsernames
++        self.editMusic = editMusic
+         self.resetLook = resetLook
+         self.saveBackup = saveBackup
+         self.restoreBackup = restoreBackup
+@@ -26,6 +30,7 @@ private final class ModExtrasArguments {
+ private enum ModExtrasSection: Int32 {
+     case view
+     case look
++    case profile
+     case backup
+ }
+ 
+@@ -43,6 +48,9 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+     case featuresInfo
+     case resetLook
+     case lookInfo
++    case usernames(String)
++    case music(String)
++    case profileInfo
+     case backupHeader
+     case saveBackup
+     case restoreBackup
+@@ -54,6 +62,8 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ModExtrasSection.view.rawValue
+         case .resetLook, .lookInfo:
+             return ModExtrasSection.look.rawValue
++        case .usernames, .music, .profileInfo:
++            return ModExtrasSection.profile.rawValue
+         case .backupHeader, .saveBackup, .restoreBackup, .backupInfo:
+             return ModExtrasSection.backup.rawValue
+         }
+@@ -69,14 +79,20 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return 101
+         case .lookInfo:
+             return 102
+-        case .backupHeader:
++        case .usernames:
+             return 103
+-        case .saveBackup:
++        case .music:
+             return 104
+-        case .restoreBackup:
++        case .profileInfo:
+             return 105
+-        case .backupInfo:
++        case .backupHeader:
+             return 106
++        case .saveBackup:
++            return 107
++        case .restoreBackup:
++            return 108
++        case .backupInfo:
++            return 109
+         }
+     }
+ 
+@@ -99,6 +115,16 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             })
+         case .lookInfo:
+             return ItemListTextItem(presentationData: presentationData, text: .plain("Без Premium можно надеть подарок кнопкой «Надеть» и выбрать цвета в «Оформлении». Это видно только на этом телефоне."), sectionId: self.section)
++        case let .usernames(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "NFT-юзернеймы", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.editUsernames()
++            })
++        case let .music(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Музыка в профиле", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.editMusic()
++            })
++        case .profileInfo:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы и трек видны на твоём профиле тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется."), sectionId: self.section)
+         case .backupHeader:
+             return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЗЕРВНАЯ КОПИЯ", sectionId: self.section)
+         case .saveBackup:
+@@ -115,7 +141,7 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+     }
+ }
+ 
+-private func modExtrasEntries() -> [ModExtrasEntry] {
++private func modExtrasEntries(accountPeerId: EnginePeer.Id) -> [ModExtrasEntry] {
+     var entries: [ModExtrasEntry] = []
+ 
+     for (index, feature) in ModViewFeature.allCases.enumerated() {
+@@ -126,6 +152,12 @@ private func modExtrasEntries() -> [ModExtrasEntry] {
+     entries.append(.resetLook)
+     entries.append(.lookInfo)
+ 
++    let usernames = ModSettings.fakeUsernames(peerId: accountPeerId)
++    entries.append(.usernames(usernames.isEmpty ? "" : "\(usernames.count)"))
++    let music = ModSettings.profileMusic(peerId: accountPeerId)
++    entries.append(.music(music?.title ?? ""))
++    entries.append(.profileInfo)
++
+     entries.append(.backupHeader)
+     entries.append(.saveBackup)
+     entries.append(.restoreBackup)
+@@ -155,6 +187,7 @@ func modExtrasController(context: AccountContext) -> ViewController {
+     // The picker keeps only a weak reference to its delegate, so the screen holds it.
+     let pickerDelegate = ModBackupPickerDelegate()
+     var presentAlertImpl: ((String, String) -> Void)?
++    var rootViewControllerImpl: (() -> UIViewController?)?
+ 
+     let arguments = ModExtrasArguments(toggle: { feature, value in
+         ModSettings.setViewSetting(value, feature: feature)
+@@ -197,17 +230,28 @@ func modExtrasController(context: AccountContext) -> ViewController {
+         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.data], asCopy: true)
+         picker.delegate = pickerDelegate
+         context.sharedContext.applicationBindings.presentNativeController(picker)
++    }, editUsernames: {
++        if let rootViewController = rootViewControllerImpl?() {
++            presentFakeUsernamesEditor(context: context, rootViewController: rootViewController, completion: refresh)
++        }
++    }, editMusic: {
++        if let rootViewController = rootViewControllerImpl?() {
++            presentProfileMusicEditor(context: context, rootViewController: rootViewController, completion: refresh)
++        }
+     })
+ 
+     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
+     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Функции мода"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
+-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: modExtrasEntries(), style: .blocks, animateChanges: false)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: modExtrasEntries(accountPeerId: context.account.peerId), style: .blocks, animateChanges: false)
+ 
+         return (controllerState, (listState, arguments))
+     }
+ 
+     let controller = ItemListController(context: context, state: signal)
++    rootViewControllerImpl = { [weak controller] in
++        return controller?.view.window?.rootViewController
++    }
+     presentAlertImpl = { [weak controller] title, text in
+         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+         controller?.present(textAlertController(context: context, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift
+new file mode 100644
+index 00000000..c14d4e75
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift	
+@@ -0,0 +1,77 @@
++import Foundation
++import UIKit
++import SwiftSignalKit
++import TelegramCore
++import AccountContext
++
++private func showModNotice(rootViewController: UIViewController, title: String, message: String) {
++    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
++    alert.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
++
++// Chooses the usernames the account shows as if it owned them. They exist only on this device and for other
++// users of the mod.
++func presentFakeUsernamesEditor(context: AccountContext, rootViewController: UIViewController, completion: @escaping () -> Void) {
++    let alert = UIAlertController(title: "NFT-юзернеймы", message: "До 10 имён через пробел или запятую. Первое показывается в профиле главным. Только для тех, у кого есть мод. Пустое поле — убрать.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "durov777 vip_name"
++        textField.autocapitalizationType = .none
++        textField.autocorrectionType = .no
++        textField.text = ModSettings.fakeUsernames(peerId: context.account.peerId).joined(separator: " ")
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert, weak rootViewController] _ in
++        let text = alert?.textFields?.first?.text ?? ""
++        var valid: [String] = []
++        var invalid: [String] = []
++        let separators = CharacterSet(charactersIn: " ,;\n@")
++        for part in text.components(separatedBy: separators) where !part.isEmpty {
++            if ModSettings.isValidFakeUsername(part) {
++                if !valid.contains(where: { $0.lowercased() == part.lowercased() }) {
++                    valid.append(part)
++                }
++            } else {
++                invalid.append(part)
++            }
++        }
++        if !invalid.isEmpty {
++            if let rootViewController {
++                showModNotice(rootViewController: rootViewController, title: "Имя не подходит", message: "\(invalid.joined(separator: ", ")). Нужны латинские буквы, цифры и _, от 4 до 32 знаков, первая — буква.")
++            }
++            return
++        }
++        let _ = (ModSettings.setFakeUsernames(account: context.account, names: valid)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            completion()
++        })
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
++
++// Chooses the track shown under the name in the profile.
++func presentProfileMusicEditor(context: AccountContext, rootViewController: UIViewController, completion: @escaping () -> Void) {
++    let current = ModSettings.profileMusic(peerId: context.account.peerId)
++    let alert = UIAlertController(title: "Музыка в профиле", message: "Трек появится под именем в твоём профиле. Его увидят и другие пользователи мода. Пустое название — убрать.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "Исполнитель"
++        textField.text = current?.artist
++    }
++    alert.addTextField { textField in
++        textField.placeholder = "Название трека"
++        textField.text = current?.title
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert] _ in
++        guard let fields = alert?.textFields, fields.count == 2 else {
++            return
++        }
++        let artist = String((fields[0].text ?? "").prefix(60))
++        let title = String((fields[1].text ?? "").prefix(80))
++        let _ = (ModSettings.setProfileMusic(account: context.account, artist: artist, title: title)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            completion()
++        })
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index e2c0cce0..bf92bc38 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -66,6 +66,14 @@ private struct ModPublicLook: Codable, Equatable {
+     var premium: Bool?
+     var status: ModStatus?
+     var colors: ModColors?
++    var usernames: [String]?
++    var music: ModMusic?
++}
++
++// The track shown under the name, which exists only in the mod.
++struct ModMusic: Codable, Equatable {
++    var artist: String
++    var title: String
+ }
+ 
+ // What was chosen for one user, next to what the server has. A nil field is not replaced.
+@@ -76,9 +84,12 @@ private struct ModAppearanceState: Codable, Equatable {
+     var serverColors: ModColors?
+     // Only for another user of the mod: whether they show a local Premium.
+     var premium: Bool?
++    // Usernames that look like collectibles, and the track under the name.
++    var usernames: [String]?
++    var music: ModMusic?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil
+     }
+ }
+ 
+@@ -159,10 +170,80 @@ final class ModAppearance {
+             }
+             user = colors.applied(to: user)
+         }
++        if let names = state.usernames, !names.isEmpty {
++            user = self.addingUsernames(names, to: user)
++        }
+         self.store(state, key: key)
+         return user
+     }
+ 
++    // The chosen usernames go in front of the real ones, so the first one is the one the profile shows.
++    private static func addingUsernames(_ names: [String], to user: TelegramUser) -> TelegramUser {
++        var fakes: [TelegramPeerUsername] = []
++        for name in names where !fakes.contains(where: { $0.username.lowercased() == name.lowercased() }) {
++            fakes.append(TelegramPeerUsername(flags: [.isActive], username: name))
++        }
++        let others = user.usernames.filter({ username in
++            return !fakes.contains(where: { $0.username.lowercased() == username.username.lowercased() })
++        })
++        let result = fakes + others
++        if result == user.usernames {
++            return user
++        }
++        return user.withUpdatedUsernames(result)
++    }
++
++    private static func removingUsernames(_ names: [String], from user: TelegramUser) -> TelegramUser {
++        let lowercased = Set(names.map({ $0.lowercased() }))
++        let result = user.usernames.filter({ username in
++            return username.flags.contains(.isEditable) || !lowercased.contains(username.username.lowercased())
++        })
++        if result.count == user.usernames.count {
++            return user
++        }
++        return user.withUpdatedUsernames(result)
++    }
++
++    static func usernames(peerId: PeerId) -> [String] {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.state(peerId: peerId)?.usernames ?? []
++    }
++
++    static func setUsernames(transaction: Transaction, peerId: PeerId, names: [String]) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            var user = user
++            if let previous = state.usernames {
++                user = self.removingUsernames(previous, from: user)
++            }
++            state.usernames = names.isEmpty ? nil : names
++            return user
++        })
++    }
++
++    static func music(peerId: PeerId) -> ModMusic? {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        if let music = self.state(peerId: peerId)?.music {
++            return music
++        }
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.music
++    }
++
++    static func setMusic(transaction: Transaction, peerId: PeerId, music: ModMusic?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            state.music = music
++            return user
++        })
++    }
++
+     // Puts the chosen status back should anything have saved the account's user without it, for example while
+     // the access key could not be checked.
+     static func keepStatus(transaction: Transaction, peerId: PeerId) {
+@@ -185,7 +266,7 @@ final class ModAppearance {
+         let state = self.state(peerId: peerId)
+         self.lock.unlock()
+ 
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors)
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music)
+         if ModSettings.hasLocalPremium(peerId: peerId) {
+             look.premium = true
+         }
+@@ -211,11 +292,14 @@ final class ModAppearance {
+         self.lock.lock()
+         let key = self.sharedKey(peerId: peerId)
+         var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors {
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music {
+             self.lock.unlock()
+             return
+         }
+         var updatedUser = user
++        if let previous = state.usernames, previous != look.usernames {
++            updatedUser = self.removingUsernames(previous, from: updatedUser)
++        }
+         // What is no longer chosen goes back to what Telegram has.
+         if state.status != nil && look.status == nil {
+             updatedUser = updatedUser.withUpdatedEmojiStatus(state.serverStatus?.status)
+@@ -234,6 +318,8 @@ final class ModAppearance {
+         state.status = look.status
+         state.colors = look.colors
+         state.premium = look.premium
++        state.usernames = look.usernames
++        state.music = look.music
+         self.store(state, key: key)
+         self.lock.unlock()
+ 
+@@ -328,6 +414,51 @@ public extension ModSettings {
+         return account.postbox.transaction { transaction -> Void in
+             ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
+             ModAppearance.clearColors(transaction: transaction, peerId: peerId)
++            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: [])
++            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: nil)
++        }
++        |> ignoreValues
++    }
++
++    /// The usernames the account shows as if it owned them.
++    static func fakeUsernames(peerId: EnginePeer.Id) -> [String] {
++        return ModAppearance.usernames(peerId: peerId)
++    }
++
++    /// Whether `name` can be a username: Latin letters, digits and underscores, from 4 to 32 characters.
++    static func isValidFakeUsername(_ name: String) -> Bool {
++        guard name.count >= 4 && name.count <= 32, let first = name.unicodeScalars.first, first.value < 128, CharacterSet.letters.contains(first) else {
++            return false
++        }
++        return name.unicodeScalars.allSatisfy({ scalar in
++            return scalar.value < 128 && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_")
++        })
++    }
++
++    /// Chooses the usernames the account shows (at most ten); an empty list takes them away.
++    static func setFakeUsernames(account: Account, names: [String]) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: Array(names.prefix(10)))
++        }
++        |> ignoreValues
++    }
++
++    /// The track shown under the account's name, as artist and title.
++    static func profileMusic(peerId: EnginePeer.Id) -> (artist: String, title: String)? {
++        guard let music = ModAppearance.music(peerId: peerId) else {
++            return nil
++        }
++        return (artist: music.artist, title: music.title)
++    }
++
++    /// Chooses the track shown under the account's name; nil takes it away.
++    static func setProfileMusic(account: Account, artist: String, title: String) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
++            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
++            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: title.isEmpty ? nil : ModMusic(artist: artist, title: title))
+         }
+         |> ignoreValues
+     }
+diff --git a/submodules/TelegramCore/Sources/ModBackup.swift b/submodules/TelegramCore/Sources/ModBackup.swift
+index 02567409..cd596b87 100644
+--- a/submodules/TelegramCore/Sources/ModBackup.swift
++++ b/submodules/TelegramCore/Sources/ModBackup.swift
+@@ -5,7 +5,7 @@ import SwiftSignalKit
+ /// The mod's settings and local gifts as one file, to bring them back after a reinstall. The access key is not in it.
+ public enum ModBackup {
+     private static let format = "telegram-mod-backup"
+-    private static let prefixes = ["localGifts.", "localGiftsDeleted.", "localBalance.", "modGhost.", "modSave.", "modView.", "modAppearance."]
++    private static let prefixes = ["localGifts.", "localGiftsDeleted.", "localBalance.", "modGhost.", "modSave.", "modView.", "modAppearance.", "modHistory."]
+     private static let keys = ["modHidePhoneNumber", "modCustomPhoneNumber", "modLocalPremium"]
+ 
+     private static func isIncluded(_ key: String) -> Bool {
+diff --git a/submodules/TelegramCore/Sources/ModHistory.swift b/submodules/TelegramCore/Sources/ModHistory.swift
+new file mode 100644
+index 00000000..cd05a16f
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/ModHistory.swift
+@@ -0,0 +1,121 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// A history of the operations that exist only on this device: gifts bought, upgraded, passed on, and
++// the changes of the local balance. The records are put into the lists of Stars and Gram operations.
++
++struct ModHistoryRecord: Codable {
++    static let kindTopUp: Int32 = 0
++    static let kindGift: Int32 = 1
++    static let kindUpgrade: Int32 = 2
++    static let kindResale: Int32 = 3
++    static let kindTransfer: Int32 = 4
++
++    var id: String
++    var date: Int32
++    // Negative when the balance went down.
++    var value: Int64
++    var ton: Bool
++    var kind: Int32
++    var gift: StarGift?
++    var peer: Data?
++
++    func makeTransaction() -> StarsContext.State.Transaction? {
++        var flags: StarsContext.State.Transaction.Flags = []
++        switch self.kind {
++        case ModHistoryRecord.kindUpgrade:
++            flags.insert(.isStarGiftUpgrade)
++        case ModHistoryRecord.kindResale:
++            flags.insert(.isStarGiftResale)
++        default:
++            break
++        }
++
++        let transactionPeer: StarsContext.State.Transaction.Peer
++        if self.kind == ModHistoryRecord.kindTopUp {
++            transactionPeer = self.ton ? .fragment : .appStore
++        } else if let data = self.peer, let decoded = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? Peer {
++            transactionPeer = .peer(EnginePeer(decoded))
++        } else {
++            return nil
++        }
++
++        let count = CurrencyAmount(amount: StarsAmount(value: self.value, nanos: 0), currency: self.ton ? .ton : .stars)
++        return StarsContext.State.Transaction(flags: flags, id: "mod.\(self.id)", count: count, date: self.date, peer: transactionPeer, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: self.gift, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
++    }
++}
++
++private struct ModHistoryList: Codable {
++    var items: [ModHistoryRecord]
++}
++
++enum ModHistory {
++    private static let lock = NSLock()
++    private static let maximumCount = 300
++
++    private static func key(accountPeerId: EnginePeer.Id) -> String {
++        return "modHistory.\(accountPeerId.toInt64())"
++    }
++
++    private static func allRecords(accountPeerId: EnginePeer.Id) -> [ModHistoryRecord] {
++        guard let data = UserDefaults.standard.data(forKey: self.key(accountPeerId: accountPeerId)) else {
++            return []
++        }
++        return CodableEntry(data: data).get(ModHistoryList.self)?.items ?? []
++    }
++
++    static func encodedPeer(_ peer: Peer?) -> Data? {
++        guard let peer else {
++            return nil
++        }
++        let encoder = PostboxEncoder()
++        encoder.encodeRootObject(peer)
++        return encoder.makeData()
++    }
++
++    static func add(accountPeerId: EnginePeer.Id, amount: StarsAmount, ton: Bool, kind: Int32, gift: StarGift?, peer: Peer?) {
++        guard ModLicense.shared.isActive, amount.value != 0 else {
++            return
++        }
++        let peerData = self.encodedPeer(peer)
++        if kind != ModHistoryRecord.kindTopUp && peerData == nil {
++            return
++        }
++        let record = ModHistoryRecord(id: UUID().uuidString.lowercased(), date: Int32(Date().timeIntervalSince1970), value: amount.value, ton: ton, kind: kind, gift: gift, peer: peerData)
++        self.lock.lock()
++        var items = self.allRecords(accountPeerId: accountPeerId)
++        items.insert(record, at: 0)
++        if items.count > self.maximumCount {
++            items.removeLast(items.count - self.maximumCount)
++        }
++        if let entry = CodableEntry(ModHistoryList(items: items)) {
++            UserDefaults.standard.set(entry.data, forKey: self.key(accountPeerId: accountPeerId))
++        }
++        self.lock.unlock()
++    }
++
++    // The operations of the server with the local ones put in by date.
++    static func merged(_ server: [StarsContext.State.Transaction], accountPeerId: EnginePeer.Id, ton: Bool) -> [StarsContext.State.Transaction] {
++        guard ModLicense.shared.isActive else {
++            return server
++        }
++        let local = self.allRecords(accountPeerId: accountPeerId).filter({ $0.ton == ton }).compactMap({ $0.makeTransaction() })
++        if local.isEmpty {
++            return server
++        }
++        var result: [StarsContext.State.Transaction] = []
++        var localIndex = 0
++        var serverIndex = 0
++        while localIndex < local.count || serverIndex < server.count {
++            if localIndex < local.count && (serverIndex >= server.count || local[localIndex].date >= server[serverIndex].date) {
++                result.append(local[localIndex])
++                localIndex += 1
++            } else {
++                result.append(server[serverIndex])
++                serverIndex += 1
++            }
++        }
++        return result
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+index 4cfc6262..e659dc1f 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -259,7 +259,7 @@ func _internal_upgradeLocalStarGift(account: Account, reference: StarGiftReferen
+             }
+             // An upgrade paid by the sender costs nothing now.
+             if item.gift.upgradeStars == nil, let price = gift.upgradeStars {
+-                spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars))
++                spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars), kind: ModHistoryRecord.kindUpgrade, gift: .unique(uniqueGift), peer: transaction.getPeer(accountPeerId))
+             }
+             return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
+         }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+index 30c9e44c..d96543ea 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGifts.swift
+@@ -436,7 +436,9 @@ func addLocalGiftMessage(transaction: Transaction, accountPeerId: EnginePeer.Id,
+ }
+ 
+ // Takes the price from the balance this device shows.
+-func spendLocalBalance(account: Account, amount: CurrencyAmount) {
++// The operation is written to the history first, so the list already has it when the balance changes.
++func spendLocalBalance(account: Account, amount: CurrencyAmount, kind: Int32 = ModHistoryRecord.kindGift, gift: StarGift? = nil, peer: Peer? = nil) {
++    ModHistory.add(accountPeerId: account.peerId, amount: StarsAmount(value: -amount.amount.value, nanos: 0), ton: amount.currency == .ton, kind: kind, gift: gift, peer: peer)
+     Queue.mainQueue().async {
+         let context = amount.currency == .ton ? account.stateManager.tonContext : account.stateManager.starsContext
+         guard let context, let balance = context.currentState?.balance else {
+@@ -489,7 +491,7 @@ func _internal_sendLocalStarGift(account: Account, peerId: EnginePeer.Id, giftId
+             let action = genericGiftAction(gift: gift, text: giftText, entities: entities, nameHidden: hideName)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+             LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName, prepaidUpgradeStars: includeUpgrade ? gift.upgradeStars : nil))
+-            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars))
++            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: price, nanos: 0), currency: .stars), kind: ModHistoryRecord.kindGift, gift: .generic(gift), peer: transaction.getPeer(peerId))
+             return .done(receiptMessageId: nil, subscriptionPeerId: nil, uniqueStarGift: nil)
+         }
+         |> castError(SendBotPaymentFormError.self)
+@@ -523,7 +525,7 @@ func _internal_buyModCatalogStarGift(account: Account, giftId: Int64) -> Signal<
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
+             let profileGift = localProfileGift(gift: .generic(gift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
+             LocalGiftStore.add(accountPeerId: accountPeerId, peerId: accountPeerId, gift: profileGift)
+-            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: gift.price, nanos: 0), currency: .stars))
++            spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: gift.price, nanos: 0), currency: .stars), kind: ModHistoryRecord.kindGift, gift: .generic(gift), peer: transaction.getPeer(accountPeerId))
+             return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
+         }
+     }
+@@ -549,7 +551,7 @@ func _internal_buyLocalStarGift(account: Account, slug: String, peerId: EnginePe
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+             LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: giftText, entities: entities, nameHidden: hideName))
+             if let finalPrice {
+-                spendLocalBalance(account: account, amount: finalPrice)
++                spendLocalBalance(account: account, amount: finalPrice, kind: ModHistoryRecord.kindResale, gift: .unique(ownedGift), peer: transaction.getPeer(peerId))
+             }
+         }
+         |> castError(BuyStarGiftError.self)
+@@ -576,7 +578,7 @@ func _internal_transferLocalStarGift(account: Account, reference: StarGiftRefere
+         let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: account.peerId, peerId: peerId, timestamp: timestamp, action: action)
+         LocalGiftStore.remove(accountPeerId: account.peerId, reference: reference)
+         LocalGiftStore.add(accountPeerId: account.peerId, peerId: peerId, gift: localProfileGift(gift: .unique(ownedGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false))
+-        spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: localTransferStars, nanos: 0), currency: .stars))
++        spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: localTransferStars, nanos: 0), currency: .stars), kind: ModHistoryRecord.kindTransfer, gift: .unique(ownedGift), peer: transaction.getPeer(peerId))
+     }
+     |> castError(TransferStarGiftError.self)
+     |> ignoreValues
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+index 5ccccf65..0a10f8fd 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+@@ -583,6 +583,10 @@ private final class StarsContextImpl {
+     }
+ 
+     func setLocalBalance(_ balance: StarsAmount?) {
++        // A balance raised by hand shows in the history as a top-up.
++        if let balance, ModLicense.shared.isActive, let previous = self._state?.balance, balance > previous {
++            ModHistory.add(accountPeerId: self.peerId, amount: StarsAmount(value: balance.value - previous.value, nanos: 0), ton: self.ton, kind: ModHistoryRecord.kindTopUp, gift: nil, peer: nil)
++        }
+         if let balance {
+             UserDefaults.standard.set(NSNumber(value: balance.value), forKey: self.localBalanceKey)
+         } else {
+@@ -672,6 +676,7 @@ private final class StarsContextImpl {
+         if let localBalance = self.localBalance {
+             displayedState.balance = localBalance
+         }
++        displayedState.transactions = ModHistory.merged(displayedState.transactions, accountPeerId: self.peerId, ton: self.ton)
+         self._state = displayedState
+         self._statePromise.set(.single(displayedState))
+     }
+@@ -1363,7 +1368,39 @@ private final class StarsTransactionsContextImpl {
+             self.nextOffset = status.nextTransactionsOffset
+             
+             var updatedState = self._state
+-            updatedState.transactions = nextOffset.isEmpty ? status.transactions : updatedState.transactions + status.transactions
++            if nextOffset.isEmpty {
++                var firstPage = status.transactions
++                if ModLicense.shared.isActive {
++                    var local = ModHistory.merged([], accountPeerId: self.account.peerId, ton: self.ton)
++                    switch self.mode {
++                    case .all:
++                        break
++                    case .incoming:
++                        local = local.filter { $0.count.amount > StarsAmount.zero }
++                    case .outgoing:
++                        local = local.filter { $0.count.amount < StarsAmount.zero }
++                    }
++                    if !local.isEmpty {
++                        // Merge by date: both lists run from the newest.
++                        var merged: [StarsContext.State.Transaction] = []
++                        var localIndex = 0
++                        var serverIndex = 0
++                        while localIndex < local.count || serverIndex < firstPage.count {
++                            if localIndex < local.count && (serverIndex >= firstPage.count || local[localIndex].date >= firstPage[serverIndex].date) {
++                                merged.append(local[localIndex])
++                                localIndex += 1
++                            } else {
++                                merged.append(firstPage[serverIndex])
++                                serverIndex += 1
++                            }
++                        }
++                        firstPage = merged
++                    }
++                }
++                updatedState.transactions = firstPage
++            } else {
++                updatedState.transactions = updatedState.transactions + status.transactions
++            }
+             updatedState.isLoading = false
+             updatedState.canLoadMore = self.nextOffset != nil
+             self.updateState(updatedState)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index bc3e3830..8de7fd3a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -595,8 +595,14 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                 currentSavedMusic = cachedUserData.savedMusic
+             }
+         }
+-        let musicHeight: CGFloat = hasBackground || self.isAvatarExpanded ? 24.0 : 16.0
+-        let bottomInset: CGFloat = currentSavedMusic != nil ? musicHeight : 0.0
++        // A track chosen in the mod is shown as a capsule under the name, when the profile has no saved music.
++        var modMusic: (artist: String, title: String)?
++        if currentSavedMusic == nil, ModLicense.shared.isActive, let peer {
++            modMusic = ModSettings.profileMusic(peerId: peer.id)
++        }
++        let isModMusic = modMusic != nil
++        let musicHeight: CGFloat = isModMusic ? 34.0 : (hasBackground || self.isAvatarExpanded ? 24.0 : 16.0)
++        let bottomInset: CGFloat = currentSavedMusic != nil || isModMusic ? musicHeight : 0.0
+         
+         let isLandscape = containerInset > 16.0
+         
+@@ -2633,26 +2639,31 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             }
+         }
+         
+-        if let currentSavedMusic {
++        if currentSavedMusic != nil || isModMusic {
+             var musicTransition = transition
+             var artist = presentationData.strings.MediaPlayer_UnknownArtist
+             var track: String?
+-            for attribute in currentSavedMusic.attributes {
+-                if case let  .Audio(_, _, title, performer, _) = attribute {
+-                    artist = performer ?? artist
+-                    track = title
+-                    break
++            if let currentSavedMusic {
++                for attribute in currentSavedMusic.attributes {
++                    if case let  .Audio(_, _, title, performer, _) = attribute {
++                        artist = performer ?? artist
++                        track = title
++                        break
++                    }
+                 }
+-            }
+-            if track == nil {
+-                if let fileName = currentSavedMusic.fileName {
+-                    track = fileName
+-                } else {
+-                    track = presentationData.strings.MediaPlayer_UnknownTrack
++                if track == nil {
++                    if let fileName = currentSavedMusic.fileName {
++                        track = fileName
++                    } else {
++                        track = presentationData.strings.MediaPlayer_UnknownTrack
++                    }
+                 }
++            } else if let modMusic {
++                artist = modMusic.artist
++                track = modMusic.title
+             }
+-            
+-            if hasBackground || self.isAvatarExpanded {
++
++            if (hasBackground || self.isAvatarExpanded) && !isModMusic {
+                 if self.musicBackground == nil {
+                     musicTransition = .immediate
+                 }
+@@ -2695,39 +2706,80 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             // iPhone Duo: the row is laid out in the band beside the side strip, so its label is centered on the
+             // avatar's and title's axis. Without a strip the band is the full width.
+             let musicBandWidth = backgroundFrame.width - stripLeft - stripRight
+-            musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(12.0), textColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
+-            musicString.append(NSAttributedString(string: " - \(artist)", font: Font.regular(12.0), textColor: isOverlay ? UIColor.white.withAlphaComponent(0.7) : presentationData.theme.list.itemSecondaryTextColor))
+-            
+-            let musicSize = music.update(
+-                transition: .immediate,
+-                component: AnyComponent(
+-                    PlainButtonComponent(
+-                        content: AnyComponent(
+-                            HStack([
+-                                AnyComponentWithIdentity(
+-                                    id: "icon",
+-                                    component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
+-                                ),
+-                                AnyComponentWithIdentity(
+-                                    id: "label",
+-                                    component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: musicBandWidth - 96.0))
+-                                ),
+-                                AnyComponentWithIdentity(
+-                                    id: "arrow",
+-                                    component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor))
+-                                )
+-                            ], spacing: 4.0)
+-                        ),
+-                        minSize: CGSize(width: musicBandWidth, height: musicHeight),
+-                        action: { [weak self] in
+-                            self?.displaySavedMusic?()
+-                        }
+-                    )
+-                ),
+-                environment: {},
+-                containerSize: CGSize(width: musicBandWidth, height: musicHeight)
+-            )
+-            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0)), size: musicSize)
++            let musicSize: CGSize
++            let musicFrame: CGRect
++            if isModMusic {
++                // The capsule: a note and "artist — title", on a pale background.
++                let capsuleTextColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
++                musicString.append(NSAttributedString(string: artist.isEmpty ? (track ?? "") : artist, font: Font.semibold(13.0), textColor: capsuleTextColor))
++                if !artist.isEmpty {
++                    musicString.append(NSAttributedString(string: " — \(track ?? "")", font: Font.regular(13.0), textColor: capsuleTextColor.withAlphaComponent(0.85)))
++                }
++                musicSize = music.update(
++                    transition: .immediate,
++                    component: AnyComponent(
++                        PlainButtonComponent(
++                            content: AnyComponent(
++                                HStack([
++                                    AnyComponentWithIdentity(
++                                        id: "icon",
++                                        component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: capsuleTextColor))
++                                    ),
++                                    AnyComponentWithIdentity(
++                                        id: "label",
++                                        component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: min(220.0, musicBandWidth - 96.0)))
++                                    )
++                                ], spacing: 5.0)
++                            ),
++                            background: AnyComponent(RoundedRectangle(
++                                color: isOverlay ? UIColor.white.withAlphaComponent(0.2) : presentationData.theme.list.itemAccentColor.withMultipliedAlpha(0.12),
++                                cornerRadius: nil
++                            )),
++                            contentInsets: UIEdgeInsets(top: 4.0, left: 11.0, bottom: 4.0, right: 11.0),
++                            action: {
++                            },
++                            animateScale: false
++                        )
++                    ),
++                    environment: {},
++                    containerSize: CGSize(width: musicBandWidth, height: musicHeight)
++                )
++                musicFrame = CGRect(origin: CGPoint(x: stripLeft + floor((musicBandWidth - musicSize.width) / 2.0), y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight + floor((musicHeight - musicSize.height) / 2.0)), size: musicSize)
++            } else {
++                musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(12.0), textColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
++                musicString.append(NSAttributedString(string: " - \(artist)", font: Font.regular(12.0), textColor: isOverlay ? UIColor.white.withAlphaComponent(0.7) : presentationData.theme.list.itemSecondaryTextColor))
++
++                musicSize = music.update(
++                    transition: .immediate,
++                    component: AnyComponent(
++                        PlainButtonComponent(
++                            content: AnyComponent(
++                                HStack([
++                                    AnyComponentWithIdentity(
++                                        id: "icon",
++                                        component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
++                                    ),
++                                    AnyComponentWithIdentity(
++                                        id: "label",
++                                        component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: musicBandWidth - 96.0))
++                                    ),
++                                    AnyComponentWithIdentity(
++                                        id: "arrow",
++                                        component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor))
++                                    )
++                                ], spacing: 4.0)
++                            ),
++                            minSize: CGSize(width: musicBandWidth, height: musicHeight),
++                            action: { [weak self] in
++                                self?.displaySavedMusic?()
++                            }
++                        )
++                    ),
++                    environment: {},
++                    containerSize: CGSize(width: musicBandWidth, height: musicHeight)
++                )
++                musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0)), size: musicSize)
++            }
+             if let musicView = music.view {
+                 if musicView.superview == nil {
+                     self.regularContentNode.view.addSubview(musicView)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+index ec998735..c8d86c50 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -237,7 +237,11 @@ extension PeerInfoScreenNode {
+                         count += 1
+                     }
+                 }
+-                
++                // This build keeps up to five accounts; the limit is only checked here, on the device.
++                if ModLicense.shared.isActive {
++                    maximumAvailableAccounts = max(maximumAvailableAccounts, 5)
++                }
++
+                 if count >= maximumAvailableAccounts {
+                     var replaceImpl: ((ViewController) -> Void)?
+                     let controller = PremiumLimitScreen(context: strongSelf.context, subject: .accounts, count: Int32(count), action: {
