@@ -1,0 +1,179 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+index 69709c11..4cfc6262 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/LocalGiftActions.swift
+@@ -278,6 +278,25 @@ func isLocalCraftReference(accountPeerId: EnginePeer.Id, reference: StarGiftRefe
+     return false
+ }
+ 
++// Takes every collectible that went into a craft out of the profile in one change, by its reference or by its slug,
++// so that none of them is left behind whichever of the two the screen passed.
++private func localRemoveUsedGifts(accountPeerId: EnginePeer.Id, used: [StarGiftReference], slugs: Set<String>) {
++    LocalGiftStore.update(accountPeerId: accountPeerId) { items in
++        items.removeAll(where: { item in
++            guard item.peerId == accountPeerId.toInt64() else {
++                return false
++            }
++            if let reference = item.gift.reference, used.contains(reference) {
++                return true
++            }
++            if case let .unique(uniqueGift) = item.gift.gift, slugs.contains(uniqueGift.slug) {
++                return true
++            }
++            return false
++        })
++    }
++}
++
+ // Uses up to four local collectibles of one type for a chance to get one with a crafted model.
+ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
+     guard ModLicense.shared.isActive else {
+@@ -308,6 +327,7 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+     guard let main = gifts.first, gifts.count <= 4, gifts.allSatisfy({ $0.giftId == main.giftId }) else {
+         return .fail(.unavailable)
+     }
++    let usedSlugs = Set(gifts.map { $0.slug })
+ 
+     return combineLatest(
+         localCatalogGift(postbox: account.postbox, giftId: main.giftId),
+@@ -318,10 +338,8 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+     |> mapToSignal { gift, attributes -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+         let chance = gifts.reduce(0, { $0 + Int($1.craftChancePermille ?? localCraftChancePermille) })
+         if chance < localSureCraftPermille && Int.random(in: 0 ..< 1000) >= chance {
+-            // Used up collectibles leave the profile; their chat messages and a worn status stay.
+-            for reference in used {
+-                LocalGiftStore.remove(accountPeerId: accountPeerId, reference: reference)
+-            }
++            // Every collectible put into the craft leaves the profile; their chat messages and a worn status stay.
++            localRemoveUsedGifts(accountPeerId: accountPeerId, used: used, slugs: usedSlugs)
+             return .fail(.craftFailed)
+         }
+ 
+@@ -343,15 +361,8 @@ func _internal_craftLocalStarGift(account: Account, references: [StarGiftReferen
+             let action = uniqueGiftAction(gift: uniqueGift, isUpgrade: true, isTransferred: false, own: true, resaleAmount: nil, text: nil, entities: nil, nameHidden: false)
+             let messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: accountPeerId, timestamp: timestamp, action: action)
+             let profileGift = localProfileGift(gift: .unique(uniqueGift), messageId: messageId, timestamp: timestamp, text: nil, entities: nil, nameHidden: false)
+-            LocalGiftStore.update(accountPeerId: accountPeerId) { items in
+-                items.removeAll(where: { item in
+-                    if let reference = item.gift.reference {
+-                        return used.contains(reference)
+-                    }
+-                    return false
+-                })
+-                items.append(LocalGiftItem(peerId: accountPeerId.toInt64(), gift: profileGift))
+-            }
++            localRemoveUsedGifts(accountPeerId: accountPeerId, used: used, slugs: usedSlugs)
++            LocalGiftStore.add(accountPeerId: accountPeerId, peerId: accountPeerId, gift: profileGift)
+             return profileGift.withLocalActions(own: true, ownerId: accountPeerId)
+         }
+         |> castError(CraftStarGiftError.self)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+index 697e59a9..6bd4ce18 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift
+@@ -4062,14 +4062,18 @@ public extension StarGift.UniqueGift {
+     }
+ }
+ 
++// One answer of `payments.getResaleStarGifts`: gifts, attributes, attribute counts, attributes hash, count and the next offset.
++private typealias ResaleGiftsPage = ([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?)
++
+ private final class ResaleGiftsContextImpl {
+     private let queue: Queue
+     private let account: Account
+     private let giftId: Int64
+     private let forCrafting: Bool
+-    
++    private var showsPlainListing = false
++
+     private let disposable = MetaDisposable()
+-    
++
+     private var sorting: ResaleGiftsContext.Sorting = .value
+     private var filterAttributes: [ResaleGiftsContext.Attribute] = []
+     private var starsOnly = false
+@@ -4130,11 +4134,18 @@ private final class ResaleGiftsContextImpl {
+                 self.pushState()
+             }
+             
++            // Once the plain listing has been shown, its offsets are not the craft list's, so it stays the plain one.
++            let forCrafting = self.forCrafting && !self.showsPlainListing
++            // This build crafts only on the device and never spends anything real, so when the list made for
++            // crafting comes back empty or fails, the plain listing of the same gift is shown instead.
++            let fallsBackToPlainListing = forCrafting && ModLicense.shared.isActive
++
++            let loadPage: (Bool) -> Signal<ResaleGiftsPage, NoError> = { craft in
+             var flags: Int32 = 0
+-            if self.forCrafting {
++            if craft {
+                 flags |= (1 << 4)
+             }
+-            
++
+             switch sorting {
+             case .date:
+                 break
+@@ -4166,16 +4177,16 @@ private final class ResaleGiftsContextImpl {
+             let attributesHash = currentAttributesHash ?? 0
+             flags |= (1 << 0)
+             
+-            let signal = network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
++            return network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
+             |> map(Optional.init)
+             |> `catch` { _ -> Signal<Api.payments.ResaleStarGifts?, NoError> in
+                 return .single(nil)
+             }
+-            |> mapToSignal { result -> Signal<([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?), NoError> in
++            |> mapToSignal { result -> Signal<ResaleGiftsPage, NoError> in
+                 guard let result else {
+                     return .single(([], nil, nil, nil, 0, nil))
+                 }
+-                return postbox.transaction { transaction -> ([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?) in
++                return postbox.transaction { transaction -> ResaleGiftsPage in
+                     switch result {
+                     case let .resaleStarGifts(resaleStarGiftsData):
+                         let (_, count, gifts, nextOffset, attributes, attributesHash, chats, counters, users) = (resaleStarGiftsData.flags, resaleStarGiftsData.count, resaleStarGiftsData.gifts, resaleStarGiftsData.nextOffset, resaleStarGiftsData.attributes, resaleStarGiftsData.attributesHash, resaleStarGiftsData.chats, resaleStarGiftsData.counters, resaleStarGiftsData.users)
+@@ -4223,7 +4234,29 @@ private final class ResaleGiftsContextImpl {
+                     }
+                 }
+             }
+-        
++            }
++
++            let signal: Signal<ResaleGiftsPage, NoError>
++            if fallsBackToPlainListing {
++                signal = loadPage(true)
++                |> mapToSignal { page -> Signal<ResaleGiftsPage, NoError> in
++                    if page.0.isEmpty && initialNextOffset == nil {
++                        return loadPage(false)
++                        |> map { [weak self] plainPage -> ResaleGiftsPage in
++                            if let self {
++                                self.queue.async {
++                                    self.showsPlainListing = true
++                                }
++                            }
++                            return plainPage
++                        }
++                    }
++                    return .single(page)
++                }
++            } else {
++                signal = loadPage(forCrafting)
++            }
++
+             self.disposable.set((signal
+             |> deliverOn(self.queue)).start(next: { [weak self] (gifts, attributes, attributeCount, attributesHash, count, nextOffset) in
+                 guard let self else {
+diff --git a/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
+index a5320c42..5c6f5bf0 100644
+--- a/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift
+@@ -1184,6 +1184,8 @@ private final class CraftGiftPageContent: Component {
+                                     if self.giftMap[item.gift.id] == nil {
+                                         self.giftMap[item.gift.id] = item
+                                     }
++                                    // The craft button reads this copy, so a gift just taken from the sale list counts at once.
++                                    component.externalState.giftsMap = self.giftMap
+                                     component.selectGift(index, item)
+                                 }
+                             )
