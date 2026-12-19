@@ -1,0 +1,87 @@
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+index 65f01041..e020431a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+@@ -565,6 +565,18 @@ extension PeerInfoScreenNode {
+                         }
+                     }
+                     
++                    if ModLicense.shared.isActive && user.botInfo == nil && user.id != strongSelf.context.account.peerId {
++                        let modPeerId = user.id
++                        let modPeerName = user.firstName ?? user.username ?? ""
++                        items.append(.action(ContextMenuActionItem(text: "Отправить Gram / ⭐ (мод)", icon: { theme in
++                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
++                        }, action: { [weak self] _, f in
++                            f(.dismissWithoutContent)
++                            
++                            self?.presentModSendBalance(peerId: modPeerId, name: modPeerName)
++                        })))
++                    }
++                    
+                     if user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {
+                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_ShareContactButton, icon: { theme in
+                             generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+@@ -1323,4 +1335,63 @@ extension PeerInfoScreenNode {
+             self.openAddContact()
+         }
+     }
++    
++    // Sends local Gram or Stars of the mod to the user whose profile is open. A friend with the mod gets them on his balance.
++    func presentModSendBalance(peerId: EnginePeer.Id, name: String) {
++        guard let rootViewController = self.view.window?.rootViewController else {
++            return
++        }
++        var top: UIViewController = rootViewController
++        while let next = top.presentedViewController {
++            top = next
++        }
++        let presented = top
++        let context = self.context
++        let alert = UIAlertController(title: "Отправить: \(name)", message: "Деньги уменьшатся у тебя и придут ему на баланс, если у него стоит мод. Для остальных ничего не меняется. Gram можно писать с точкой.", preferredStyle: .alert)
++        alert.addTextField { textField in
++            textField.placeholder = "Сколько"
++            textField.keyboardType = .decimalPad
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        let notice: (String, String) -> Void = { [weak presented] title, text in
++            let box = UIAlertController(title: title, message: text, preferredStyle: .alert)
++            box.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
++            presented?.present(box, animated: true, completion: nil)
++        }
++        let send: (Bool) -> Void = { [weak alert] ton in
++            let amountText = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
++            guard let value = Double(amountText), value > 0, value <= 1_000_000.0 else {
++                notice("Сумма не подходит", "Нужно число от 0 до 1 000 000.")
++                return
++            }
++            let amount: Int64
++            if ton {
++                amount = Int64((value * 1_000_000_000.0).rounded())
++            } else {
++                amount = Int64(value.rounded())
++            }
++            if amount <= 0 {
++                notice("Сумма не подходит", "Нужно число от 0 до 1 000 000.")
++                return
++            }
++            let _ = (modSendBalance(account: context.account, peerId: peerId, amount: amount, ton: ton)
++            |> deliverOnMainQueue).startStandalone(next: { result in
++                switch result {
++                case .sent:
++                    notice("Отправлено", "Запись есть в истории. Получатель увидит деньги, когда его приложение свяжется с сервером.")
++                case .notEnough:
++                    notice("Не хватает денег", "Сначала пополни баланс в «Локальном балансе».")
++                case .invalid:
++                    notice("Не получилось", "Отправка не подходит для этого пользователя.")
++                }
++            })
++        }
++        alert.addAction(UIAlertAction(title: "Отправить ⭐", style: .default, handler: { _ in
++            send(false)
++        }))
++        alert.addAction(UIAlertAction(title: "Отправить Gram", style: .default, handler: { _ in
++            send(true)
++        }))
++        presented.present(alert, animated: true, completion: nil)
++    }
+ }
