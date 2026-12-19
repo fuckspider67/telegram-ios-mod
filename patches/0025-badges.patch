@@ -1,0 +1,472 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModBadgesController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModBadgesController.swift
+new file mode 100644
+index 00000000..bc81882f
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModBadgesController.swift	
+@@ -0,0 +1,188 @@
++import Foundation
++import UIKit
++import Display
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import ItemListUI
++import PresentationDataUtils
++import AccountContext
++
++// Check marks next to the name that exist only in the mod: the blue one after the name and an icon of a verifying
++// organisation before it (the Telegram logo of Durov's profile, the Major one). Other users of the mod see them too.
++
++private let modBadgeIconNameKey = "modBadgeIconName"
++
++private final class ModBadgesArguments {
++    let toggleShow: (Bool) -> Void
++    let toggleVerified: (Bool) -> Void
++    let chooseIcon: () -> Void
++
++    init(toggleShow: @escaping (Bool) -> Void, toggleVerified: @escaping (Bool) -> Void, chooseIcon: @escaping () -> Void) {
++        self.toggleShow = toggleShow
++        self.toggleVerified = toggleVerified
++        self.chooseIcon = chooseIcon
++    }
++}
++
++private enum ModBadgesEntry: ItemListNodeEntry {
++    case show(Bool)
++    case verified(Bool)
++    case icon(String)
++    case info
++
++    var section: ItemListSectionId {
++        return 0
++    }
++
++    var stableId: Int32 {
++        switch self {
++        case .show:
++            return 0
++        case .verified:
++            return 1
++        case .icon:
++            return 2
++        case .info:
++            return 3
++        }
++    }
++
++    static func <(lhs: ModBadgesEntry, rhs: ModBadgesEntry) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! ModBadgesArguments
++        switch self {
++        case let .show(value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Показывать галочки", value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggleShow(value)
++            })
++        case let .verified(value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Синяя галочка в конце ника", value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggleVerified(value)
++            })
++        case let .icon(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Значок в начале ника", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.chooseIcon()
++            })
++        case .info:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Галочки появляются у твоего ника тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется. Значок берётся у настоящего аккаунта, у которого он есть: Telegram у @durov, Major у @missed. Если выключить «Показывать галочки», чужие и твои галочки мода пропадут только у тебя. После изменения заново открой профиль или чат."), sectionId: self.section)
++        }
++    }
++}
++
++private func modBadgesEntries(accountPeerId: EnginePeer.Id) -> [ModBadgesEntry] {
++    let badge = ModSettings.ownBadge(peerId: accountPeerId)
++    var label = "Нет"
++    if badge.icon != nil {
++        label = UserDefaults.standard.string(forKey: modBadgeIconNameKey) ?? "Свой"
++    }
++    return [
++        .show(ModSettings.showBadges),
++        .verified(badge.verified),
++        .icon(label),
++        .info
++    ]
++}
++
++func modBadgesController(context: AccountContext) -> ViewController {
++    let revision = ValuePromise<Int>(0)
++    var revisionValue = 0
++    let refresh: () -> Void = {
++        revisionValue += 1
++        revision.set(revisionValue)
++    }
++    var rootViewControllerImpl: (() -> UIViewController?)?
++    var presentAlertImpl: ((String, String) -> Void)?
++
++    // Takes the icon of the account `username` shows before its name.
++    let applyIcon: (String, String) -> Void = { username, label in
++        let _ = (context.engine.peers.resolvePeerByName(name: username, referrer: nil)
++        |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
++            if case let .result(peer) = result {
++                return .single(peer)
++            }
++            return .complete()
++        }
++        |> take(1)
++        |> deliverOnMainQueue).startStandalone(next: { peer in
++            guard let fileId = peer?.verificationIconFileId else {
++                presentAlertImpl?("Значок не найден", "У @\(username) нет такого значка. Попробуй другой аккаунт.")
++                return
++            }
++            let verified = ModSettings.ownBadge(peerId: context.account.peerId).verified
++            let _ = (ModSettings.setOwnBadge(account: context.account, verified: verified, icon: fileId)
++            |> deliverOnMainQueue).startStandalone(completed: {
++                UserDefaults.standard.set(label, forKey: modBadgeIconNameKey)
++                refresh()
++            })
++        })
++    }
++
++    let arguments = ModBadgesArguments(toggleShow: { value in
++        ModSettings.showBadges = value
++        refresh()
++    }, toggleVerified: { value in
++        let icon = ModSettings.ownBadge(peerId: context.account.peerId).icon
++        let _ = (ModSettings.setOwnBadge(account: context.account, verified: value, icon: icon)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            refresh()
++        })
++    }, chooseIcon: {
++        guard let rootViewController = rootViewControllerImpl?() else {
++            return
++        }
++        let alert = UIAlertController(title: "Значок в начале ника", message: "Выбери, какой значок показывать перед ником.", preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Нет", style: .default, handler: { _ in
++            let verified = ModSettings.ownBadge(peerId: context.account.peerId).verified
++            let _ = (ModSettings.setOwnBadge(account: context.account, verified: verified, icon: nil)
++            |> deliverOnMainQueue).startStandalone(completed: {
++                refresh()
++            })
++        }))
++        alert.addAction(UIAlertAction(title: "Telegram (как у Дурова)", style: .default, handler: { _ in
++            applyIcon("durov", "Telegram")
++        }))
++        alert.addAction(UIAlertAction(title: "Major", style: .default, handler: { _ in
++            applyIcon("missed", "Major")
++        }))
++        alert.addAction(UIAlertAction(title: "Как у другого аккаунта…", style: .default, handler: { [weak rootViewController] _ in
++            let inputAlert = UIAlertController(title: "Чей значок взять", message: "Напиши @username аккаунта, у которого есть нужный значок перед ником.", preferredStyle: .alert)
++            inputAlert.addTextField { textField in
++                textField.placeholder = "@username"
++                textField.autocapitalizationType = .none
++                textField.autocorrectionType = .no
++            }
++            inputAlert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++            inputAlert.addAction(UIAlertAction(title: "Взять", style: .default, handler: { [weak inputAlert] _ in
++                let name = (inputAlert?.textFields?.first?.text ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@ \n"))
++                if !name.isEmpty {
++                    applyIcon(name, "@\(name)")
++                }
++            }))
++            rootViewController?.present(inputAlert, animated: true, completion: nil)
++        }))
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        rootViewController.present(alert, animated: true, completion: nil)
++    })
++
++    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
++    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Галочки"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: modBadgesEntries(accountPeerId: context.account.peerId), style: .blocks, animateChanges: false)
++
++        return (controllerState, (listState, arguments))
++    }
++
++    let controller = ItemListController(context: context, state: signal)
++    rootViewControllerImpl = { [weak controller] in
++        return controller?.view.window?.rootViewController
++    }
++    presentAlertImpl = { [weak controller] title, text in
++        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++        controller?.present(textAlertController(context: context, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
++    }
++    return controller
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index 06b53710..bd2d775a 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -56,9 +56,10 @@ private final class PrivacyAndSecurityControllerArguments {
+     let toggleAvatarGifts: (Bool) -> Void
+     let openGhostMode: () -> Void
+     let openModExtras: () -> Void
++    let openModBadges: () -> Void
+     let openModCatalog: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, toggleAvatarGifts: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, toggleAvatarGifts: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModBadges: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -90,6 +91,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.toggleAvatarGifts = toggleAvatarGifts
+         self.openGhostMode = openGhostMode
+         self.openModExtras = openModExtras
++        self.openModBadges = openModBadges
+         self.openModCatalog = openModCatalog
+     }
+ }
+@@ -127,6 +129,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case avatarGifts(String, Bool)
+     case ghostMode(String)
+     case modExtras(String)
++    case modBadges(String)
+     case modCatalog(String)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+@@ -165,7 +168,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .modCatalog, .modExtras, .ghostMode, .localPremium, .avatarGifts, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .modCatalog, .modExtras, .modBadges, .ghostMode, .localPremium, .avatarGifts, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -186,6 +189,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .modBadges:
++                return -8
+             case .avatarGifts:
+                 return -7
+             case .modCatalog:
+@@ -285,6 +290,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 } else {
+                     return false
+                 }
++            case let .modBadges(text):
++                if case .modBadges(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .ghostMode(text):
+                 if case .ghostMode(text) = rhs {
+                     return true
+@@ -545,6 +556,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openModExtras()
+                 })
++            case let .modBadges(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openModBadges()
++                })
+             case let .ghostMode(text):
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openGhostMode()
+@@ -794,6 +809,7 @@ private func privacyAndSecurityControllerEntries(
+     entries.append(.avatarGifts("Подарки вокруг аватара", ModSettings.avatarGifts))
+     entries.append(.modCatalog("Каталог подарков"))
+     entries.append(.modExtras("Функции мода"))
++    entries.append(.modBadges("Галочки"))
+     entries.append(.ghostMode("Режим призрака"))
+     entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
+     
+@@ -1720,6 +1736,8 @@ public func privacyAndSecurityController(
+         pushControllerImpl?(ghostModeController(context: context), true)
+     }, openModExtras: {
+         pushControllerImpl?(modExtrasController(context: context), true)
++    }, openModBadges: {
++        pushControllerImpl?(modBadgesController(context: context), true)
+     }, openModCatalog: {
+         if let controller = context.sharedContext.makeModGiftCatalogScreen(context: context) {
+             pushControllerImpl?(controller, true)
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index d0423d0e..3e2f0a39 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -70,6 +70,18 @@ private struct ModPublicLook: Codable, Equatable {
+     var music: ModMusic?
+     // The level shown next to the name, as chosen by the account.
+     var rating: Int32?
++    // The check marks next to the name.
++    var badge: ModBadge?
++}
++
++// The marks that stand next to a name: the blue check after it and an icon of a verifying organisation before it.
++struct ModBadge: Codable, Equatable {
++    var verified: Bool?
++    var icon: Int64?
++
++    var isEmpty: Bool {
++        return self.verified != true && self.icon == nil
++    }
+ }
+ 
+ // The track shown under the name, which exists only in the mod.
+@@ -90,9 +102,10 @@ private struct ModAppearanceState: Codable, Equatable {
+     var usernames: [String]?
+     var music: ModMusic?
+     var rating: Int32?
++    var badge: ModBadge?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil
+     }
+ }
+ 
+@@ -247,6 +260,58 @@ final class ModAppearance {
+         })
+     }
+ 
++    private static let badgeLock = NSLock()
++    private static var badgeCache: [Int64: ModBadge?] = [:]
++
++    private static func invalidateBadge(peerId: PeerId) {
++        self.badgeLock.lock()
++        self.badgeCache.removeValue(forKey: peerId.toInt64())
++        self.badgeLock.unlock()
++    }
++
++    // The marks to show next to a user's name: the account's own choice or another user's. Kept in memory, because
++    // names are drawn all the time.
++    static func badge(peerId: PeerId) -> ModBadge? {
++        guard ModSettings.showBadges, ModLicense.shared.isActive else {
++            return nil
++        }
++        let id = peerId.toInt64()
++        self.badgeLock.lock()
++        if let cached = self.badgeCache[id] {
++            self.badgeLock.unlock()
++            return cached
++        }
++        self.badgeLock.unlock()
++
++        self.lock.lock()
++        var badge = self.state(peerId: peerId)?.badge
++        if badge == nil {
++            badge = self.load(key: self.sharedKey(peerId: peerId))?.badge
++        }
++        self.lock.unlock()
++
++        self.badgeLock.lock()
++        self.badgeCache.updateValue(badge, forKey: id)
++        self.badgeLock.unlock()
++        return badge
++    }
++
++    static func ownBadgeState(peerId: PeerId) -> ModBadge? {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.state(peerId: peerId)?.badge
++    }
++
++    static func setBadge(transaction: Transaction, peerId: PeerId, badge: ModBadge?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            state.badge = (badge?.isEmpty ?? true) ? nil : badge
++            return user
++        })
++        self.invalidateBadge(peerId: peerId)
++    }
++
+     static func rating(peerId: PeerId) -> Int32? {
+         self.lock.lock()
+         defer {
+@@ -290,7 +355,7 @@ final class ModAppearance {
+         let state = self.state(peerId: peerId)
+         self.lock.unlock()
+ 
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating)
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge)
+         if ModSettings.hasLocalPremium(peerId: peerId) {
+             look.premium = true
+         }
+@@ -316,7 +381,7 @@ final class ModAppearance {
+         self.lock.lock()
+         let key = self.sharedKey(peerId: peerId)
+         var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating {
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge {
+             self.lock.unlock()
+             return
+         }
+@@ -345,8 +410,10 @@ final class ModAppearance {
+         state.usernames = look.usernames
+         state.music = look.music
+         state.rating = look.rating
++        state.badge = look.badge
+         self.store(state, key: key)
+         self.lock.unlock()
++        self.invalidateBadge(peerId: peerId)
+ 
+         // Saving the user applies what was just stored.
+         updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
+@@ -442,6 +509,7 @@ public extension ModSettings {
+             ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: [])
+             ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: nil)
+             ModAppearance.setRating(transaction: transaction, peerId: peerId, rating: nil)
++            ModAppearance.setBadge(transaction: transaction, peerId: peerId, badge: nil)
+         }
+         |> ignoreValues
+     }
+@@ -502,4 +570,33 @@ public extension ModSettings {
+         }
+         |> ignoreValues
+     }
++
++    private static let showBadgesKey = "modShowBadges"
++
++    /// Whether the check marks chosen in the mod are shown, for the account and for other users of the mod. On unless turned off.
++    static var showBadges: Bool {
++        get {
++            return (UserDefaults.standard.object(forKey: self.showBadgesKey) as? Bool) ?? true
++        }
++        set {
++            UserDefaults.standard.set(newValue, forKey: self.showBadgesKey)
++        }
++    }
++
++    /// The marks the account shows next to its name: the blue check, and the file of the icon shown before the name.
++    static func ownBadge(peerId: EnginePeer.Id) -> (verified: Bool, icon: Int64?) {
++        guard let badge = ModAppearance.ownBadgeState(peerId: peerId) else {
++            return (false, nil)
++        }
++        return (badge.verified == true, badge.icon)
++    }
++
++    /// Chooses the marks the account shows next to its name.
++    static func setOwnBadge(account: Account, verified: Bool, icon: Int64?) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.setBadge(transaction: transaction, peerId: peerId, badge: ModBadge(verified: verified ? true : nil, icon: icon))
++        }
++        |> ignoreValues
++    }
+ }
+diff --git a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+index 76106a42..fcce1009 100644
+--- a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
++++ b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
+@@ -216,7 +216,7 @@ public extension Peer {
+     var isVerified: Bool {
+         switch self {
+         case let user as TelegramUser:
+-            return user.flags.contains(.isVerified)
++            return user.flags.contains(.isVerified) || ModAppearance.badge(peerId: user.id)?.verified == true
+         case let channel as TelegramChannel:
+             return channel.flags.contains(.isVerified)
+         default:
+@@ -341,7 +341,7 @@ public extension Peer {
+     var verificationIconFileId: Int64? {
+         switch self {
+         case let user as TelegramUser:
+-            return user.verificationIconFileId
++            return ModAppearance.badge(peerId: user.id)?.icon ?? user.verificationIconFileId
+         case let channel as TelegramChannel:
+             return channel.verificationIconFileId
+         default:

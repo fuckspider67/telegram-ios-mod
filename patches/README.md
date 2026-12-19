@@ -23,3 +23,5 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - 0021: history of Stars/Gram operations, fake NFT usernames, profile music capsule, up to 5 accounts
 - 0022: export of deleted messages to one text file, build your own NFT (gift, model, pattern, backdrop, number)
 - 0023: новый вид профиля - капсулы «трек» и «Баланс» в один ряд, пузыри вокруг подарков у аватара
+- 0024: круглые кнопки профиля, перевод Gram/звёзд друзьям с модом, уровень рейтинга
+- 0025: галочки у ника (синяя в конце, значок Telegram/Major в начале), экран «Галочки» в Конфиденциальности

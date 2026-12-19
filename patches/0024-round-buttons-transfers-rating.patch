@@ -1,0 +1,2723 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift
+index 40906ea4..7e8af3e4 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
+@@ -18,8 +18,12 @@ private final class ModExtrasArguments {
+     let editMusic: () -> Void
+     let createGift: () -> Void
+     let exportDeleted: () -> Void
++    let editRating: () -> Void
++    let sendMoney: () -> Void
+ 
+-    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void, createGift: @escaping () -> Void, exportDeleted: @escaping () -> Void) {
++    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void, createGift: @escaping () -> Void, exportDeleted: @escaping () -> Void, editRating: @escaping () -> Void, sendMoney: @escaping () -> Void) {
++        self.editRating = editRating
++        self.sendMoney = sendMoney
+         self.createGift = createGift
+         self.exportDeleted = exportDeleted
+         self.toggle = toggle
+@@ -55,8 +59,10 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+     case lookInfo
+     case usernames(String)
+     case music(String)
++    case rating(String)
+     case profileInfo
+     case createGift
++    case sendMoney
+     case exportDeleted
+     case toolsInfo
+     case backupHeader
+@@ -70,9 +76,9 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ModExtrasSection.view.rawValue
+         case .resetLook, .lookInfo:
+             return ModExtrasSection.look.rawValue
+-        case .usernames, .music, .profileInfo:
++        case .usernames, .music, .rating, .profileInfo:
+             return ModExtrasSection.profile.rawValue
+-        case .createGift, .exportDeleted, .toolsInfo:
++        case .createGift, .sendMoney, .exportDeleted, .toolsInfo:
+             return ModExtrasSection.tools.rawValue
+         case .backupHeader, .saveBackup, .restoreBackup, .backupInfo:
+             return ModExtrasSection.backup.rawValue
+@@ -93,22 +99,26 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return 103
+         case .music:
+             return 104
+-        case .profileInfo:
++        case .rating:
+             return 105
+-        case .createGift:
++        case .profileInfo:
+             return 106
+-        case .exportDeleted:
++        case .createGift:
+             return 107
+-        case .toolsInfo:
++        case .sendMoney:
+             return 108
+-        case .backupHeader:
++        case .exportDeleted:
+             return 109
+-        case .saveBackup:
++        case .toolsInfo:
+             return 110
+-        case .restoreBackup:
++        case .backupHeader:
+             return 111
+-        case .backupInfo:
++        case .saveBackup:
+             return 112
++        case .restoreBackup:
++            return 113
++        case .backupInfo:
++            return 114
+         }
+     }
+ 
+@@ -139,18 +149,26 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Музыка в профиле", label: label, sectionId: self.section, style: .blocks, action: {
+                 arguments.editMusic()
+             })
++        case let .rating(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Уровень рейтинга", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.editRating()
++            })
+         case .profileInfo:
+-            return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы и трек видны на твоём профиле тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется."), sectionId: self.section)
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы, трек и уровень видны на твоём профиле тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется."), sectionId: self.section)
+         case .createGift:
+             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Создать свой NFT", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                 arguments.createGift()
+             })
++        case .sendMoney:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Отправить Gram или ⭐ другу", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.sendMoney()
++            })
+         case .exportDeleted:
+             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Выгрузить удалённые сообщения", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                 arguments.exportDeleted()
+             })
+         case .toolsInfo:
+-            return ItemListTextItem(presentationData: presentationData, text: .plain("NFT собирается из подарка, модели, узора, фона и номера. Он появляется в твоём профиле, передаётся за 25 ⭐, и его видят друзья с модом. В файл попадают удалённые сообщения, сохранённые после включения этой функции."), sectionId: self.section)
++            return ItemListTextItem(presentationData: presentationData, text: .plain("NFT собирается из подарка, модели, узора, фона и номера. Он появляется в твоём профиле, передаётся за 25 ⭐, и его видят друзья с модом. Отправленные Gram и ⭐ уменьшают баланс у тебя и приходят другу с модом, запись попадает в историю обоих. В файл попадают удалённые сообщения, сохранённые после включения этой функции."), sectionId: self.section)
+         case .backupHeader:
+             return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЗЕРВНАЯ КОПИЯ", sectionId: self.section)
+         case .saveBackup:
+@@ -182,9 +200,11 @@ private func modExtrasEntries(accountPeerId: EnginePeer.Id) -> [ModExtrasEntry]
+     entries.append(.usernames(usernames.isEmpty ? "" : "\(usernames.count)"))
+     let music = ModSettings.profileMusic(peerId: accountPeerId)
+     entries.append(.music(music?.title ?? ""))
++    entries.append(.rating(ModSettings.profileRating(peerId: accountPeerId).map({ "\($0)" }) ?? ""))
+     entries.append(.profileInfo)
+ 
+     entries.append(.createGift)
++    entries.append(.sendMoney)
+     entries.append(.exportDeleted)
+     entries.append(.toolsInfo)
+ 
+@@ -282,6 +302,14 @@ func modExtrasController(context: AccountContext) -> ViewController {
+             let activityController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+             context.sharedContext.applicationBindings.presentNativeController(activityController)
+         })
++    }, editRating: {
++        if let rootViewController = rootViewControllerImpl?() {
++            presentProfileRatingEditor(context: context, rootViewController: rootViewController, completion: refresh)
++        }
++    }, sendMoney: {
++        if let rootViewController = rootViewControllerImpl?() {
++            presentModSendMoneyEditor(context: context, rootViewController: rootViewController)
++        }
+     })
+ 
+     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift
+index c14d4e75..75156c8f 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModProfileEditors.swift	
+@@ -75,3 +75,100 @@ func presentProfileMusicEditor(context: AccountContext, rootViewController: UIVi
+     }))
+     rootViewController.present(alert, animated: true, completion: nil)
+ }
++
++// Chooses the level shown next to the name in the profile.
++func presentProfileRatingEditor(context: AccountContext, rootViewController: UIViewController, completion: @escaping () -> Void) {
++    let current = ModSettings.profileRating(peerId: context.account.peerId)
++    let alert = UIAlertController(title: "Уровень рейтинга", message: "Число от -9 до 9999 появится рядом с твоим именем. Его увидят и другие пользователи мода. Пустое поле — вернуть настоящий.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "Например 50"
++        textField.keyboardType = .numbersAndPunctuation
++        textField.text = current.map({ "\($0)" })
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    alert.addAction(UIAlertAction(title: "Сохранить", style: .default, handler: { [weak alert, weak rootViewController] _ in
++        let text = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        var level: Int32?
++        if !text.isEmpty {
++            guard let value = Int32(text), value >= -9, value <= 9999 else {
++                if let rootViewController {
++                    showModNotice(rootViewController: rootViewController, title: "Число не подходит", message: "Нужно целое число от -9 до 9999.")
++                }
++                return
++            }
++            level = value
++        }
++        let _ = (ModSettings.setProfileRating(account: context.account, level: level)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            completion()
++        })
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
++
++// Sends local Gram or Stars to a user of the mod, chosen by username.
++func presentModSendMoneyEditor(context: AccountContext, rootViewController: UIViewController) {
++    let alert = UIAlertController(title: "Отправить другу", message: "Деньги уменьшатся у тебя и придут другу, у которого стоит мод. Для остальных ничего не меняется. Gram можно писать с точкой.", preferredStyle: .alert)
++    alert.addTextField { textField in
++        textField.placeholder = "@username друга"
++        textField.autocapitalizationType = .none
++        textField.autocorrectionType = .no
++    }
++    alert.addTextField { textField in
++        textField.placeholder = "Сколько"
++        textField.keyboardType = .decimalPad
++    }
++    alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++    let send: (Bool) -> Void = { [weak alert, weak rootViewController] ton in
++        guard let rootViewController else {
++            return
++        }
++        let name = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "@ \n"))
++        let amountText = (alert?.textFields?.last?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !name.isEmpty, let value = Double(amountText), value > 0 else {
++            showModNotice(rootViewController: rootViewController, title: "Не хватает данных", message: "Напиши @username друга и сумму больше нуля.")
++            return
++        }
++        let amount: Int64
++        if ton {
++            amount = Int64((value * 1_000_000_000.0).rounded())
++        } else {
++            amount = Int64(value.rounded())
++        }
++        if amount <= 0 || value > 1_000_000.0 {
++            showModNotice(rootViewController: rootViewController, title: "Сумма не подходит", message: "Нужно число от 0 до 1 000 000.")
++            return
++        }
++        let _ = (context.engine.peers.resolvePeerByName(name: name, referrer: nil)
++        |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
++            if case let .result(peer) = result {
++                return .single(peer)
++            }
++            return .complete()
++        }
++        |> take(1)
++        |> mapToSignal { peer -> Signal<ModSendResult, NoError> in
++            guard let peer, case .user = peer else {
++                return .single(.invalid)
++            }
++            return modSendBalance(account: context.account, peerId: peer.id, amount: amount, ton: ton)
++        }
++        |> deliverOnMainQueue).startStandalone(next: { result in
++            switch result {
++            case .sent:
++                showModNotice(rootViewController: rootViewController, title: "Отправлено", message: "Запись есть в истории. Друг получит деньги, когда его приложение свяжется с сервером.")
++            case .notEnough:
++                showModNotice(rootViewController: rootViewController, title: "Не хватает денег", message: "Сначала пополни баланс в «Локальном балансе».")
++            case .invalid:
++                showModNotice(rootViewController: rootViewController, title: "Не получилось", message: "Не нашёл такого пользователя или отправка не подходит.")
++            }
++        })
++    }
++    alert.addAction(UIAlertAction(title: "Отправить ⭐", style: .default, handler: { _ in
++        send(false)
++    }))
++    alert.addAction(UIAlertAction(title: "Отправить Gram", style: .default, handler: { _ in
++        send(true)
++    }))
++    rootViewController.present(alert, animated: true, completion: nil)
++}
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index bf92bc38..d0423d0e 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -1,465 +1,505 @@
+-import Foundation
+-import Postbox
+-import SwiftSignalKit
+-
+-// The look of a profile chosen without Telegram Premium: a worn collectible or status, and the colors. It is
+-// written over the stored user, never sent to Telegram, and what Telegram last said is kept so that it can be
+-// put back. Other users of the mod learn the account's choice from the gift server (see ModGiftSync.swift).
+-
+-private struct ModColor: Codable, Equatable {
+-    var preset: Int32?
+-    var collectible: PeerCollectibleColor?
+-
+-    init(_ color: PeerColor) {
+-        switch color {
+-        case let .preset(value):
+-            self.preset = value.rawValue
+-            self.collectible = nil
+-        case let .collectible(value):
+-            self.preset = nil
+-            self.collectible = value
+-        }
+-    }
+-
+-    var value: PeerColor? {
+-        if let collectible = self.collectible {
+-            return .collectible(collectible)
+-        }
+-        return self.preset.map({ PeerColor.preset(PeerNameColor(rawValue: $0)) })
+-    }
+-}
+-
+-private struct ModStatus: Codable, Equatable {
+-    var status: PeerEmojiStatus?
+-}
+-
+-private struct ModColors: Codable, Equatable {
+-    var nameColor: ModColor?
+-    var backgroundEmojiId: Int64?
+-    var profileColor: Int32?
+-    var profileBackgroundEmojiId: Int64?
+-
+-    init(nameColor: ModColor?, backgroundEmojiId: Int64?, profileColor: Int32?, profileBackgroundEmojiId: Int64?) {
+-        self.nameColor = nameColor
+-        self.backgroundEmojiId = backgroundEmojiId
+-        self.profileColor = profileColor
+-        self.profileBackgroundEmojiId = profileBackgroundEmojiId
+-    }
+-
+-    init(user: TelegramUser) {
+-        self.nameColor = user.nameColor.map(ModColor.init)
+-        self.backgroundEmojiId = user.backgroundEmojiId
+-        self.profileColor = user.profileColor?.rawValue
+-        self.profileBackgroundEmojiId = user.profileBackgroundEmojiId
+-    }
+-
+-    func applied(to user: TelegramUser) -> TelegramUser {
+-        var user = user.withUpdatedBackgroundEmojiId(self.backgroundEmojiId).withUpdatedProfileColor(self.profileColor.map({ PeerNameColor(rawValue: $0) })).withUpdatedProfileBackgroundEmojiId(self.profileBackgroundEmojiId)
+-        // A user without a chosen color is drawn with the one that follows from their id.
+-        user = user.withUpdatedNameColor(self.nameColor?.value ?? .preset(PeerNameColor(rawValue: Int32(user.id.id._internalGetInt64Value() % 7))))
+-        return user
+-    }
+-}
+-
+-// What an account lets other users of the mod see.
+-private struct ModPublicLook: Codable, Equatable {
+-    var premium: Bool?
+-    var status: ModStatus?
+-    var colors: ModColors?
+-    var usernames: [String]?
+-    var music: ModMusic?
+-}
+-
+-// The track shown under the name, which exists only in the mod.
+-struct ModMusic: Codable, Equatable {
+-    var artist: String
+-    var title: String
+-}
+-
+-// What was chosen for one user, next to what the server has. A nil field is not replaced.
+-private struct ModAppearanceState: Codable, Equatable {
+-    var status: ModStatus?
+-    var serverStatus: ModStatus?
+-    var colors: ModColors?
+-    var serverColors: ModColors?
+-    // Only for another user of the mod: whether they show a local Premium.
+-    var premium: Bool?
+-    // Usernames that look like collectibles, and the track under the name.
+-    var usernames: [String]?
+-    var music: ModMusic?
+-
+-    var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil
+-    }
+-}
+-
+-final class ModAppearance {
+-    private static let lock = NSLock()
+-
+-    private static func key(peerId: PeerId) -> String {
+-        return "modAppearance.\(peerId.toInt64())"
+-    }
+-
+-    private static func sharedKey(peerId: PeerId) -> String {
+-        return "modSharedLook.\(peerId.toInt64())"
+-    }
+-
+-    private static func load(key: String) -> ModAppearanceState? {
+-        guard let data = UserDefaults.standard.data(forKey: key) else {
+-            return nil
+-        }
+-        return try? JSONDecoder().decode(ModAppearanceState.self, from: data)
+-    }
+-
+-    private static func store(_ state: ModAppearanceState, key: String) {
+-        if state.isEmpty {
+-            UserDefaults.standard.removeObject(forKey: key)
+-        } else if let data = try? JSONEncoder().encode(state) {
+-            UserDefaults.standard.set(data, forKey: key)
+-        }
+-    }
+-
+-    private static func state(peerId: PeerId) -> ModAppearanceState? {
+-        return self.load(key: self.key(peerId: peerId))
+-    }
+-
+-    private static func save(_ state: ModAppearanceState, peerId: PeerId) {
+-        self.store(state, key: self.key(peerId: peerId))
+-    }
+-
+-    // The user as it is stored: with what was chosen on this device over what the server says.
+-    static func apply(to user: TelegramUser) -> TelegramUser {
+-        self.lock.lock()
+-        defer {
+-            self.lock.unlock()
+-        }
+-        var user = user
+-        // The account's own choice comes before what was read about it from the server.
+-        var key = self.key(peerId: user.id)
+-        var loaded = self.load(key: key)
+-        if loaded == nil {
+-            key = self.sharedKey(peerId: user.id)
+-            loaded = self.load(key: key)
+-        }
+-        let active = loaded != nil && ModLicense.shared.isActive
+-        if active && loaded?.premium == true {
+-            if !user.flags.contains(.isModPremium) {
+-                var flags = user.flags
+-                flags.insert(.isModPremium)
+-                user = user.withUpdatedFlags(flags)
+-            }
+-        } else if user.flags.contains(.isModPremium) {
+-            var flags = user.flags
+-            flags.remove(.isModPremium)
+-            user = user.withUpdatedFlags(flags)
+-        }
+-        guard var state = loaded, active else {
+-            return user
+-        }
+-        if let status = state.status {
+-            // A value that differs from the chosen one came from the server.
+-            if user.emojiStatus != status.status {
+-                state.serverStatus = ModStatus(status: user.emojiStatus)
+-            }
+-            user = user.withUpdatedEmojiStatus(status.status)
+-        }
+-        if let colors = state.colors {
+-            let current = ModColors(user: user)
+-            if current != colors {
+-                state.serverColors = current
+-            }
+-            user = colors.applied(to: user)
+-        }
+-        if let names = state.usernames, !names.isEmpty {
+-            user = self.addingUsernames(names, to: user)
+-        }
+-        self.store(state, key: key)
+-        return user
+-    }
+-
+-    // The chosen usernames go in front of the real ones, so the first one is the one the profile shows.
+-    private static func addingUsernames(_ names: [String], to user: TelegramUser) -> TelegramUser {
+-        var fakes: [TelegramPeerUsername] = []
+-        for name in names where !fakes.contains(where: { $0.username.lowercased() == name.lowercased() }) {
+-            fakes.append(TelegramPeerUsername(flags: [.isActive], username: name))
+-        }
+-        let others = user.usernames.filter({ username in
+-            return !fakes.contains(where: { $0.username.lowercased() == username.username.lowercased() })
+-        })
+-        let result = fakes + others
+-        if result == user.usernames {
+-            return user
+-        }
+-        return user.withUpdatedUsernames(result)
+-    }
+-
+-    private static func removingUsernames(_ names: [String], from user: TelegramUser) -> TelegramUser {
+-        let lowercased = Set(names.map({ $0.lowercased() }))
+-        let result = user.usernames.filter({ username in
+-            return username.flags.contains(.isEditable) || !lowercased.contains(username.username.lowercased())
+-        })
+-        if result.count == user.usernames.count {
+-            return user
+-        }
+-        return user.withUpdatedUsernames(result)
+-    }
+-
+-    static func usernames(peerId: PeerId) -> [String] {
+-        self.lock.lock()
+-        defer {
+-            self.lock.unlock()
+-        }
+-        return self.state(peerId: peerId)?.usernames ?? []
+-    }
+-
+-    static func setUsernames(transaction: Transaction, peerId: PeerId, names: [String]) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            var user = user
+-            if let previous = state.usernames {
+-                user = self.removingUsernames(previous, from: user)
+-            }
+-            state.usernames = names.isEmpty ? nil : names
+-            return user
+-        })
+-    }
+-
+-    static func music(peerId: PeerId) -> ModMusic? {
+-        self.lock.lock()
+-        defer {
+-            self.lock.unlock()
+-        }
+-        if let music = self.state(peerId: peerId)?.music {
+-            return music
+-        }
+-        guard ModLicense.shared.isActive else {
+-            return nil
+-        }
+-        return self.load(key: self.sharedKey(peerId: peerId))?.music
+-    }
+-
+-    static func setMusic(transaction: Transaction, peerId: PeerId, music: ModMusic?) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            state.music = music
+-            return user
+-        })
+-    }
+-
+-    // Puts the chosen status back should anything have saved the account's user without it, for example while
+-    // the access key could not be checked.
+-    static func keepStatus(transaction: Transaction, peerId: PeerId) {
+-        self.lock.lock()
+-        let state = self.state(peerId: peerId)
+-        self.lock.unlock()
+-
+-        guard let status = state?.status, let user = transaction.getPeer(peerId) as? TelegramUser, user.emojiStatus != status.status, ModLicense.shared.isActive else {
+-            return
+-        }
+-        // Saving the user applies the choice.
+-        updatePeersCustom(transaction: transaction, peers: [user], update: { _, updated in
+-            return updated
+-        })
+-    }
+-
+-    // What the server is told to show other users of the mod; an empty text takes it away.
+-    static func publicLook(peerId: PeerId) -> String {
+-        self.lock.lock()
+-        let state = self.state(peerId: peerId)
+-        self.lock.unlock()
+-
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music)
+-        if ModSettings.hasLocalPremium(peerId: peerId) {
+-            look.premium = true
+-        }
+-        if look == ModPublicLook() {
+-            return ""
+-        }
+-        let encoder = JSONEncoder()
+-        // The same choice is always the same text, so that the server writes it only when it changes.
+-        encoder.outputFormatting = .sortedKeys
+-        guard let data = try? encoder.encode(look), let text = String(data: data, encoding: .utf8) else {
+-            return ""
+-        }
+-        return text
+-    }
+-
+-    // Takes in what another user of the mod shows, as last read from the server; nil takes it away.
+-    static func setSharedLook(transaction: Transaction, peerId: PeerId, look text: String?) {
+-        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
+-            return
+-        }
+-        let look = text.flatMap({ try? JSONDecoder().decode(ModPublicLook.self, from: Data($0.utf8)) }) ?? ModPublicLook()
+-
+-        self.lock.lock()
+-        let key = self.sharedKey(peerId: peerId)
+-        var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music {
+-            self.lock.unlock()
+-            return
+-        }
+-        var updatedUser = user
+-        if let previous = state.usernames, previous != look.usernames {
+-            updatedUser = self.removingUsernames(previous, from: updatedUser)
+-        }
+-        // What is no longer chosen goes back to what Telegram has.
+-        if state.status != nil && look.status == nil {
+-            updatedUser = updatedUser.withUpdatedEmojiStatus(state.serverStatus?.status)
+-            state.serverStatus = nil
+-        } else if state.status == nil && look.status != nil {
+-            state.serverStatus = ModStatus(status: updatedUser.emojiStatus)
+-        }
+-        if state.colors != nil && look.colors == nil {
+-            if let serverColors = state.serverColors {
+-                updatedUser = serverColors.applied(to: updatedUser)
+-            }
+-            state.serverColors = nil
+-        } else if state.colors == nil && look.colors != nil {
+-            state.serverColors = ModColors(user: updatedUser)
+-        }
+-        state.status = look.status
+-        state.colors = look.colors
+-        state.premium = look.premium
+-        state.usernames = look.usernames
+-        state.music = look.music
+-        self.store(state, key: key)
+-        self.lock.unlock()
+-
+-        // Saving the user applies what was just stored.
+-        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
+-            return updated
+-        })
+-    }
+-
+-    // Whether a choice of the account's look stays on this device: the server accepts it only from Premium accounts.
+-    static func isLocal(transaction: Transaction, peerId: PeerId) -> Bool {
+-        guard ModLicense.shared.isActive, let user = transaction.getPeer(peerId) as? TelegramUser else {
+-            return false
+-        }
+-        return !user.flags.contains(.isPremium)
+-    }
+-
+-    private static func change(transaction: Transaction, peerId: PeerId, _ f: (inout ModAppearanceState, TelegramUser) -> TelegramUser) {
+-        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
+-            return
+-        }
+-        self.lock.lock()
+-        var state = self.state(peerId: peerId) ?? ModAppearanceState()
+-        let updatedUser = f(&state, user)
+-        self.save(state, peerId: peerId)
+-        self.lock.unlock()
+-
+-        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
+-            return updated
+-        })
+-    }
+-
+-    static func setStatus(transaction: Transaction, peerId: PeerId, status: PeerEmojiStatus?) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            if state.status == nil {
+-                state.serverStatus = ModStatus(status: user.emojiStatus)
+-            }
+-            state.status = ModStatus(status: status)
+-            return user.withUpdatedEmojiStatus(status)
+-        })
+-    }
+-
+-    // Takes the chosen status off, putting back the one the server has.
+-    static func clearStatus(transaction: Transaction, peerId: PeerId) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            guard state.status != nil else {
+-                return user
+-            }
+-            let serverStatus = state.serverStatus?.status
+-            state.status = nil
+-            state.serverStatus = nil
+-            return user.withUpdatedEmojiStatus(serverStatus)
+-        })
+-    }
+-
+-    static func setColors(transaction: Transaction, peerId: PeerId, nameColor: PeerColor, backgroundEmojiId: Int64?, profileColor: PeerNameColor?, profileBackgroundEmojiId: Int64?) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            if state.colors == nil {
+-                state.serverColors = ModColors(user: user)
+-            }
+-            let colors = ModColors(nameColor: ModColor(nameColor), backgroundEmojiId: backgroundEmojiId, profileColor: profileColor?.rawValue, profileBackgroundEmojiId: profileBackgroundEmojiId)
+-            state.colors = colors
+-            return colors.applied(to: user)
+-        })
+-    }
+-
+-    static func clearColors(transaction: Transaction, peerId: PeerId) {
+-        self.change(transaction: transaction, peerId: peerId, { state, user in
+-            guard state.colors != nil else {
+-                return user
+-            }
+-            let serverColors = state.serverColors
+-            state.colors = nil
+-            state.serverColors = nil
+-            return serverColors?.applied(to: user) ?? user
+-        })
+-    }
+-
+-    static func hasStatus(peerId: PeerId) -> Bool {
+-        self.lock.lock()
+-        defer {
+-            self.lock.unlock()
+-        }
+-        return self.state(peerId: peerId)?.status != nil
+-    }
+-}
+-
+-public extension ModSettings {
+-    /// Takes off everything chosen for the account's profile on this device.
+-    static func resetProfileLook(account: Account) -> Signal<Never, NoError> {
+-        let peerId = account.peerId
+-        return account.postbox.transaction { transaction -> Void in
+-            ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
+-            ModAppearance.clearColors(transaction: transaction, peerId: peerId)
+-            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: [])
+-            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: nil)
+-        }
+-        |> ignoreValues
+-    }
+-
+-    /// The usernames the account shows as if it owned them.
+-    static func fakeUsernames(peerId: EnginePeer.Id) -> [String] {
+-        return ModAppearance.usernames(peerId: peerId)
+-    }
+-
+-    /// Whether `name` can be a username: Latin letters, digits and underscores, from 4 to 32 characters.
+-    static func isValidFakeUsername(_ name: String) -> Bool {
+-        guard name.count >= 4 && name.count <= 32, let first = name.unicodeScalars.first, first.value < 128, CharacterSet.letters.contains(first) else {
+-            return false
+-        }
+-        return name.unicodeScalars.allSatisfy({ scalar in
+-            return scalar.value < 128 && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_")
+-        })
+-    }
+-
+-    /// Chooses the usernames the account shows (at most ten); an empty list takes them away.
+-    static func setFakeUsernames(account: Account, names: [String]) -> Signal<Never, NoError> {
+-        let peerId = account.peerId
+-        return account.postbox.transaction { transaction -> Void in
+-            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: Array(names.prefix(10)))
+-        }
+-        |> ignoreValues
+-    }
+-
+-    /// The track shown under the account's name, as artist and title.
+-    static func profileMusic(peerId: EnginePeer.Id) -> (artist: String, title: String)? {
+-        guard let music = ModAppearance.music(peerId: peerId) else {
+-            return nil
+-        }
+-        return (artist: music.artist, title: music.title)
+-    }
+-
+-    /// Chooses the track shown under the account's name; nil takes it away.
+-    static func setProfileMusic(account: Account, artist: String, title: String) -> Signal<Never, NoError> {
+-        let peerId = account.peerId
+-        return account.postbox.transaction { transaction -> Void in
+-            let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+-            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+-            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: title.isEmpty ? nil : ModMusic(artist: artist, title: title))
+-        }
+-        |> ignoreValues
+-    }
+-}
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// The look of a profile chosen without Telegram Premium: a worn collectible or status, and the colors. It is
++// written over the stored user, never sent to Telegram, and what Telegram last said is kept so that it can be
++// put back. Other users of the mod learn the account's choice from the gift server (see ModGiftSync.swift).
++
++private struct ModColor: Codable, Equatable {
++    var preset: Int32?
++    var collectible: PeerCollectibleColor?
++
++    init(_ color: PeerColor) {
++        switch color {
++        case let .preset(value):
++            self.preset = value.rawValue
++            self.collectible = nil
++        case let .collectible(value):
++            self.preset = nil
++            self.collectible = value
++        }
++    }
++
++    var value: PeerColor? {
++        if let collectible = self.collectible {
++            return .collectible(collectible)
++        }
++        return self.preset.map({ PeerColor.preset(PeerNameColor(rawValue: $0)) })
++    }
++}
++
++private struct ModStatus: Codable, Equatable {
++    var status: PeerEmojiStatus?
++}
++
++private struct ModColors: Codable, Equatable {
++    var nameColor: ModColor?
++    var backgroundEmojiId: Int64?
++    var profileColor: Int32?
++    var profileBackgroundEmojiId: Int64?
++
++    init(nameColor: ModColor?, backgroundEmojiId: Int64?, profileColor: Int32?, profileBackgroundEmojiId: Int64?) {
++        self.nameColor = nameColor
++        self.backgroundEmojiId = backgroundEmojiId
++        self.profileColor = profileColor
++        self.profileBackgroundEmojiId = profileBackgroundEmojiId
++    }
++
++    init(user: TelegramUser) {
++        self.nameColor = user.nameColor.map(ModColor.init)
++        self.backgroundEmojiId = user.backgroundEmojiId
++        self.profileColor = user.profileColor?.rawValue
++        self.profileBackgroundEmojiId = user.profileBackgroundEmojiId
++    }
++
++    func applied(to user: TelegramUser) -> TelegramUser {
++        var user = user.withUpdatedBackgroundEmojiId(self.backgroundEmojiId).withUpdatedProfileColor(self.profileColor.map({ PeerNameColor(rawValue: $0) })).withUpdatedProfileBackgroundEmojiId(self.profileBackgroundEmojiId)
++        // A user without a chosen color is drawn with the one that follows from their id.
++        user = user.withUpdatedNameColor(self.nameColor?.value ?? .preset(PeerNameColor(rawValue: Int32(user.id.id._internalGetInt64Value() % 7))))
++        return user
++    }
++}
++
++// What an account lets other users of the mod see.
++private struct ModPublicLook: Codable, Equatable {
++    var premium: Bool?
++    var status: ModStatus?
++    var colors: ModColors?
++    var usernames: [String]?
++    var music: ModMusic?
++    // The level shown next to the name, as chosen by the account.
++    var rating: Int32?
++}
++
++// The track shown under the name, which exists only in the mod.
++struct ModMusic: Codable, Equatable {
++    var artist: String
++    var title: String
++}
++
++// What was chosen for one user, next to what the server has. A nil field is not replaced.
++private struct ModAppearanceState: Codable, Equatable {
++    var status: ModStatus?
++    var serverStatus: ModStatus?
++    var colors: ModColors?
++    var serverColors: ModColors?
++    // Only for another user of the mod: whether they show a local Premium.
++    var premium: Bool?
++    // Usernames that look like collectibles, and the track under the name.
++    var usernames: [String]?
++    var music: ModMusic?
++    var rating: Int32?
++
++    var isEmpty: Bool {
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil
++    }
++}
++
++final class ModAppearance {
++    private static let lock = NSLock()
++
++    private static func key(peerId: PeerId) -> String {
++        return "modAppearance.\(peerId.toInt64())"
++    }
++
++    private static func sharedKey(peerId: PeerId) -> String {
++        return "modSharedLook.\(peerId.toInt64())"
++    }
++
++    private static func load(key: String) -> ModAppearanceState? {
++        guard let data = UserDefaults.standard.data(forKey: key) else {
++            return nil
++        }
++        return try? JSONDecoder().decode(ModAppearanceState.self, from: data)
++    }
++
++    private static func store(_ state: ModAppearanceState, key: String) {
++        if state.isEmpty {
++            UserDefaults.standard.removeObject(forKey: key)
++        } else if let data = try? JSONEncoder().encode(state) {
++            UserDefaults.standard.set(data, forKey: key)
++        }
++    }
++
++    private static func state(peerId: PeerId) -> ModAppearanceState? {
++        return self.load(key: self.key(peerId: peerId))
++    }
++
++    private static func save(_ state: ModAppearanceState, peerId: PeerId) {
++        self.store(state, key: self.key(peerId: peerId))
++    }
++
++    // The user as it is stored: with what was chosen on this device over what the server says.
++    static func apply(to user: TelegramUser) -> TelegramUser {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        var user = user
++        // The account's own choice comes before what was read about it from the server.
++        var key = self.key(peerId: user.id)
++        var loaded = self.load(key: key)
++        if loaded == nil {
++            key = self.sharedKey(peerId: user.id)
++            loaded = self.load(key: key)
++        }
++        let active = loaded != nil && ModLicense.shared.isActive
++        if active && loaded?.premium == true {
++            if !user.flags.contains(.isModPremium) {
++                var flags = user.flags
++                flags.insert(.isModPremium)
++                user = user.withUpdatedFlags(flags)
++            }
++        } else if user.flags.contains(.isModPremium) {
++            var flags = user.flags
++            flags.remove(.isModPremium)
++            user = user.withUpdatedFlags(flags)
++        }
++        guard var state = loaded, active else {
++            return user
++        }
++        if let status = state.status {
++            // A value that differs from the chosen one came from the server.
++            if user.emojiStatus != status.status {
++                state.serverStatus = ModStatus(status: user.emojiStatus)
++            }
++            user = user.withUpdatedEmojiStatus(status.status)
++        }
++        if let colors = state.colors {
++            let current = ModColors(user: user)
++            if current != colors {
++                state.serverColors = current
++            }
++            user = colors.applied(to: user)
++        }
++        if let names = state.usernames, !names.isEmpty {
++            user = self.addingUsernames(names, to: user)
++        }
++        self.store(state, key: key)
++        return user
++    }
++
++    // The chosen usernames go in front of the real ones, so the first one is the one the profile shows.
++    private static func addingUsernames(_ names: [String], to user: TelegramUser) -> TelegramUser {
++        var fakes: [TelegramPeerUsername] = []
++        for name in names where !fakes.contains(where: { $0.username.lowercased() == name.lowercased() }) {
++            fakes.append(TelegramPeerUsername(flags: [.isActive], username: name))
++        }
++        let others = user.usernames.filter({ username in
++            return !fakes.contains(where: { $0.username.lowercased() == username.username.lowercased() })
++        })
++        let result = fakes + others
++        if result == user.usernames {
++            return user
++        }
++        return user.withUpdatedUsernames(result)
++    }
++
++    private static func removingUsernames(_ names: [String], from user: TelegramUser) -> TelegramUser {
++        let lowercased = Set(names.map({ $0.lowercased() }))
++        let result = user.usernames.filter({ username in
++            return username.flags.contains(.isEditable) || !lowercased.contains(username.username.lowercased())
++        })
++        if result.count == user.usernames.count {
++            return user
++        }
++        return user.withUpdatedUsernames(result)
++    }
++
++    static func usernames(peerId: PeerId) -> [String] {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.state(peerId: peerId)?.usernames ?? []
++    }
++
++    static func setUsernames(transaction: Transaction, peerId: PeerId, names: [String]) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            var user = user
++            if let previous = state.usernames {
++                user = self.removingUsernames(previous, from: user)
++            }
++            state.usernames = names.isEmpty ? nil : names
++            return user
++        })
++    }
++
++    static func music(peerId: PeerId) -> ModMusic? {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        if let music = self.state(peerId: peerId)?.music {
++            return music
++        }
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.music
++    }
++
++    static func setMusic(transaction: Transaction, peerId: PeerId, music: ModMusic?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            state.music = music
++            return user
++        })
++    }
++
++    static func rating(peerId: PeerId) -> Int32? {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        if let rating = self.state(peerId: peerId)?.rating {
++            return rating
++        }
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.rating
++    }
++
++    static func setRating(transaction: Transaction, peerId: PeerId, rating: Int32?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            state.rating = rating
++            return user
++        })
++    }
++
++    // Puts the chosen status back should anything have saved the account's user without it, for example while
++    // the access key could not be checked.
++    static func keepStatus(transaction: Transaction, peerId: PeerId) {
++        self.lock.lock()
++        let state = self.state(peerId: peerId)
++        self.lock.unlock()
++
++        guard let status = state?.status, let user = transaction.getPeer(peerId) as? TelegramUser, user.emojiStatus != status.status, ModLicense.shared.isActive else {
++            return
++        }
++        // Saving the user applies the choice.
++        updatePeersCustom(transaction: transaction, peers: [user], update: { _, updated in
++            return updated
++        })
++    }
++
++    // What the server is told to show other users of the mod; an empty text takes it away.
++    static func publicLook(peerId: PeerId) -> String {
++        self.lock.lock()
++        let state = self.state(peerId: peerId)
++        self.lock.unlock()
++
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating)
++        if ModSettings.hasLocalPremium(peerId: peerId) {
++            look.premium = true
++        }
++        if look == ModPublicLook() {
++            return ""
++        }
++        let encoder = JSONEncoder()
++        // The same choice is always the same text, so that the server writes it only when it changes.
++        encoder.outputFormatting = .sortedKeys
++        guard let data = try? encoder.encode(look), let text = String(data: data, encoding: .utf8) else {
++            return ""
++        }
++        return text
++    }
++
++    // Takes in what another user of the mod shows, as last read from the server; nil takes it away.
++    static func setSharedLook(transaction: Transaction, peerId: PeerId, look text: String?) {
++        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return
++        }
++        let look = text.flatMap({ try? JSONDecoder().decode(ModPublicLook.self, from: Data($0.utf8)) }) ?? ModPublicLook()
++
++        self.lock.lock()
++        let key = self.sharedKey(peerId: peerId)
++        var state = self.load(key: key) ?? ModAppearanceState()
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating {
++            self.lock.unlock()
++            return
++        }
++        var updatedUser = user
++        if let previous = state.usernames, previous != look.usernames {
++            updatedUser = self.removingUsernames(previous, from: updatedUser)
++        }
++        // What is no longer chosen goes back to what Telegram has.
++        if state.status != nil && look.status == nil {
++            updatedUser = updatedUser.withUpdatedEmojiStatus(state.serverStatus?.status)
++            state.serverStatus = nil
++        } else if state.status == nil && look.status != nil {
++            state.serverStatus = ModStatus(status: updatedUser.emojiStatus)
++        }
++        if state.colors != nil && look.colors == nil {
++            if let serverColors = state.serverColors {
++                updatedUser = serverColors.applied(to: updatedUser)
++            }
++            state.serverColors = nil
++        } else if state.colors == nil && look.colors != nil {
++            state.serverColors = ModColors(user: updatedUser)
++        }
++        state.status = look.status
++        state.colors = look.colors
++        state.premium = look.premium
++        state.usernames = look.usernames
++        state.music = look.music
++        state.rating = look.rating
++        self.store(state, key: key)
++        self.lock.unlock()
++
++        // Saving the user applies what was just stored.
++        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
++            return updated
++        })
++    }
++
++    // Whether a choice of the account's look stays on this device: the server accepts it only from Premium accounts.
++    static func isLocal(transaction: Transaction, peerId: PeerId) -> Bool {
++        guard ModLicense.shared.isActive, let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return false
++        }
++        return !user.flags.contains(.isPremium)
++    }
++
++    private static func change(transaction: Transaction, peerId: PeerId, _ f: (inout ModAppearanceState, TelegramUser) -> TelegramUser) {
++        guard let user = transaction.getPeer(peerId) as? TelegramUser else {
++            return
++        }
++        self.lock.lock()
++        var state = self.state(peerId: peerId) ?? ModAppearanceState()
++        let updatedUser = f(&state, user)
++        self.save(state, peerId: peerId)
++        self.lock.unlock()
++
++        updatePeersCustom(transaction: transaction, peers: [updatedUser], update: { _, updated in
++            return updated
++        })
++    }
++
++    static func setStatus(transaction: Transaction, peerId: PeerId, status: PeerEmojiStatus?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            if state.status == nil {
++                state.serverStatus = ModStatus(status: user.emojiStatus)
++            }
++            state.status = ModStatus(status: status)
++            return user.withUpdatedEmojiStatus(status)
++        })
++    }
++
++    // Takes the chosen status off, putting back the one the server has.
++    static func clearStatus(transaction: Transaction, peerId: PeerId) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            guard state.status != nil else {
++                return user
++            }
++            let serverStatus = state.serverStatus?.status
++            state.status = nil
++            state.serverStatus = nil
++            return user.withUpdatedEmojiStatus(serverStatus)
++        })
++    }
++
++    static func setColors(transaction: Transaction, peerId: PeerId, nameColor: PeerColor, backgroundEmojiId: Int64?, profileColor: PeerNameColor?, profileBackgroundEmojiId: Int64?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            if state.colors == nil {
++                state.serverColors = ModColors(user: user)
++            }
++            let colors = ModColors(nameColor: ModColor(nameColor), backgroundEmojiId: backgroundEmojiId, profileColor: profileColor?.rawValue, profileBackgroundEmojiId: profileBackgroundEmojiId)
++            state.colors = colors
++            return colors.applied(to: user)
++        })
++    }
++
++    static func clearColors(transaction: Transaction, peerId: PeerId) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            guard state.colors != nil else {
++                return user
++            }
++            let serverColors = state.serverColors
++            state.colors = nil
++            state.serverColors = nil
++            return serverColors?.applied(to: user) ?? user
++        })
++    }
++
++    static func hasStatus(peerId: PeerId) -> Bool {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.state(peerId: peerId)?.status != nil
++    }
++}
++
++public extension ModSettings {
++    /// Takes off everything chosen for the account's profile on this device.
++    static func resetProfileLook(account: Account) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.clearStatus(transaction: transaction, peerId: peerId)
++            ModAppearance.clearColors(transaction: transaction, peerId: peerId)
++            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: [])
++            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: nil)
++            ModAppearance.setRating(transaction: transaction, peerId: peerId, rating: nil)
++        }
++        |> ignoreValues
++    }
++
++    /// The usernames the account shows as if it owned them.
++    static func fakeUsernames(peerId: EnginePeer.Id) -> [String] {
++        return ModAppearance.usernames(peerId: peerId)
++    }
++
++    /// Whether `name` can be a username: Latin letters, digits and underscores, from 4 to 32 characters.
++    static func isValidFakeUsername(_ name: String) -> Bool {
++        guard name.count >= 4 && name.count <= 32, let first = name.unicodeScalars.first, first.value < 128, CharacterSet.letters.contains(first) else {
++            return false
++        }
++        return name.unicodeScalars.allSatisfy({ scalar in
++            return scalar.value < 128 && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_")
++        })
++    }
++
++    /// Chooses the usernames the account shows (at most ten); an empty list takes them away.
++    static func setFakeUsernames(account: Account, names: [String]) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.setUsernames(transaction: transaction, peerId: peerId, names: Array(names.prefix(10)))
++        }
++        |> ignoreValues
++    }
++
++    /// The track shown under the account's name, as artist and title.
++    static func profileMusic(peerId: EnginePeer.Id) -> (artist: String, title: String)? {
++        guard let music = ModAppearance.music(peerId: peerId) else {
++            return nil
++        }
++        return (artist: music.artist, title: music.title)
++    }
++
++    /// Chooses the track shown under the account's name; nil takes it away.
++    static func setProfileMusic(account: Account, artist: String, title: String) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
++            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
++            ModAppearance.setMusic(transaction: transaction, peerId: peerId, music: title.isEmpty ? nil : ModMusic(artist: artist, title: title))
++        }
++        |> ignoreValues
++    }
++
++    /// The level shown next to a user's name instead of the real one: the account's own choice or another user's.
++    static func profileRating(peerId: EnginePeer.Id) -> Int32? {
++        return ModAppearance.rating(peerId: peerId)
++    }
++
++    /// Chooses the level shown next to the account's name; nil takes it away.
++    static func setProfileRating(account: Account, level: Int32?) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.setRating(transaction: transaction, peerId: peerId, rating: level.map({ max(-9, min(9999, $0)) }))
++        }
++        |> ignoreValues
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/ModHistory.swift b/submodules/TelegramCore/Sources/ModHistory.swift
+index cd05a16f..22624f51 100644
+--- a/submodules/TelegramCore/Sources/ModHistory.swift
++++ b/submodules/TelegramCore/Sources/ModHistory.swift
+@@ -1,121 +1,124 @@
+-import Foundation
+-import Postbox
+-import SwiftSignalKit
+-
+-// A history of the operations that exist only on this device: gifts bought, upgraded, passed on, and
+-// the changes of the local balance. The records are put into the lists of Stars and Gram operations.
+-
+-struct ModHistoryRecord: Codable {
+-    static let kindTopUp: Int32 = 0
+-    static let kindGift: Int32 = 1
+-    static let kindUpgrade: Int32 = 2
+-    static let kindResale: Int32 = 3
+-    static let kindTransfer: Int32 = 4
+-
+-    var id: String
+-    var date: Int32
+-    // Negative when the balance went down.
+-    var value: Int64
+-    var ton: Bool
+-    var kind: Int32
+-    var gift: StarGift?
+-    var peer: Data?
+-
+-    func makeTransaction() -> StarsContext.State.Transaction? {
+-        var flags: StarsContext.State.Transaction.Flags = []
+-        switch self.kind {
+-        case ModHistoryRecord.kindUpgrade:
+-            flags.insert(.isStarGiftUpgrade)
+-        case ModHistoryRecord.kindResale:
+-            flags.insert(.isStarGiftResale)
+-        default:
+-            break
+-        }
+-
+-        let transactionPeer: StarsContext.State.Transaction.Peer
+-        if self.kind == ModHistoryRecord.kindTopUp {
+-            transactionPeer = self.ton ? .fragment : .appStore
+-        } else if let data = self.peer, let decoded = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? Peer {
+-            transactionPeer = .peer(EnginePeer(decoded))
+-        } else {
+-            return nil
+-        }
+-
+-        let count = CurrencyAmount(amount: StarsAmount(value: self.value, nanos: 0), currency: self.ton ? .ton : .stars)
+-        return StarsContext.State.Transaction(flags: flags, id: "mod.\(self.id)", count: count, date: self.date, peer: transactionPeer, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: self.gift, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
+-    }
+-}
+-
+-private struct ModHistoryList: Codable {
+-    var items: [ModHistoryRecord]
+-}
+-
+-enum ModHistory {
+-    private static let lock = NSLock()
+-    private static let maximumCount = 300
+-
+-    private static func key(accountPeerId: EnginePeer.Id) -> String {
+-        return "modHistory.\(accountPeerId.toInt64())"
+-    }
+-
+-    private static func allRecords(accountPeerId: EnginePeer.Id) -> [ModHistoryRecord] {
+-        guard let data = UserDefaults.standard.data(forKey: self.key(accountPeerId: accountPeerId)) else {
+-            return []
+-        }
+-        return CodableEntry(data: data).get(ModHistoryList.self)?.items ?? []
+-    }
+-
+-    static func encodedPeer(_ peer: Peer?) -> Data? {
+-        guard let peer else {
+-            return nil
+-        }
+-        let encoder = PostboxEncoder()
+-        encoder.encodeRootObject(peer)
+-        return encoder.makeData()
+-    }
+-
+-    static func add(accountPeerId: EnginePeer.Id, amount: StarsAmount, ton: Bool, kind: Int32, gift: StarGift?, peer: Peer?) {
+-        guard ModLicense.shared.isActive, amount.value != 0 else {
+-            return
+-        }
+-        let peerData = self.encodedPeer(peer)
+-        if kind != ModHistoryRecord.kindTopUp && peerData == nil {
+-            return
+-        }
+-        let record = ModHistoryRecord(id: UUID().uuidString.lowercased(), date: Int32(Date().timeIntervalSince1970), value: amount.value, ton: ton, kind: kind, gift: gift, peer: peerData)
+-        self.lock.lock()
+-        var items = self.allRecords(accountPeerId: accountPeerId)
+-        items.insert(record, at: 0)
+-        if items.count > self.maximumCount {
+-            items.removeLast(items.count - self.maximumCount)
+-        }
+-        if let entry = CodableEntry(ModHistoryList(items: items)) {
+-            UserDefaults.standard.set(entry.data, forKey: self.key(accountPeerId: accountPeerId))
+-        }
+-        self.lock.unlock()
+-    }
+-
+-    // The operations of the server with the local ones put in by date.
+-    static func merged(_ server: [StarsContext.State.Transaction], accountPeerId: EnginePeer.Id, ton: Bool) -> [StarsContext.State.Transaction] {
+-        guard ModLicense.shared.isActive else {
+-            return server
+-        }
+-        let local = self.allRecords(accountPeerId: accountPeerId).filter({ $0.ton == ton }).compactMap({ $0.makeTransaction() })
+-        if local.isEmpty {
+-            return server
+-        }
+-        var result: [StarsContext.State.Transaction] = []
+-        var localIndex = 0
+-        var serverIndex = 0
+-        while localIndex < local.count || serverIndex < server.count {
+-            if localIndex < local.count && (serverIndex >= server.count || local[localIndex].date >= server[serverIndex].date) {
+-                result.append(local[localIndex])
+-                localIndex += 1
+-            } else {
+-                result.append(server[serverIndex])
+-                serverIndex += 1
+-            }
+-        }
+-        return result
+-    }
+-}
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// A history of the operations that exist only on this device: gifts bought, upgraded, passed on, and
++// the changes of the local balance. The records are put into the lists of Stars and Gram operations.
++
++struct ModHistoryRecord: Codable {
++    static let kindTopUp: Int32 = 0
++    static let kindGift: Int32 = 1
++    static let kindUpgrade: Int32 = 2
++    static let kindResale: Int32 = 3
++    static let kindTransfer: Int32 = 4
++    // Money sent to another user of the mod, and money received from one.
++    static let kindSend: Int32 = 5
++    static let kindReceive: Int32 = 6
++
++    var id: String
++    var date: Int32
++    // Negative when the balance went down.
++    var value: Int64
++    var ton: Bool
++    var kind: Int32
++    var gift: StarGift?
++    var peer: Data?
++
++    func makeTransaction() -> StarsContext.State.Transaction? {
++        var flags: StarsContext.State.Transaction.Flags = []
++        switch self.kind {
++        case ModHistoryRecord.kindUpgrade:
++            flags.insert(.isStarGiftUpgrade)
++        case ModHistoryRecord.kindResale:
++            flags.insert(.isStarGiftResale)
++        default:
++            break
++        }
++
++        let transactionPeer: StarsContext.State.Transaction.Peer
++        if self.kind == ModHistoryRecord.kindTopUp {
++            transactionPeer = self.ton ? .fragment : .appStore
++        } else if let data = self.peer, let decoded = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? Peer {
++            transactionPeer = .peer(EnginePeer(decoded))
++        } else {
++            return nil
++        }
++
++        let count = CurrencyAmount(amount: StarsAmount(value: self.value, nanos: 0), currency: self.ton ? .ton : .stars)
++        return StarsContext.State.Transaction(flags: flags, id: "mod.\(self.id)", count: count, date: self.date, peer: transactionPeer, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: self.gift, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
++    }
++}
++
++private struct ModHistoryList: Codable {
++    var items: [ModHistoryRecord]
++}
++
++enum ModHistory {
++    private static let lock = NSLock()
++    private static let maximumCount = 300
++
++    private static func key(accountPeerId: EnginePeer.Id) -> String {
++        return "modHistory.\(accountPeerId.toInt64())"
++    }
++
++    private static func allRecords(accountPeerId: EnginePeer.Id) -> [ModHistoryRecord] {
++        guard let data = UserDefaults.standard.data(forKey: self.key(accountPeerId: accountPeerId)) else {
++            return []
++        }
++        return CodableEntry(data: data).get(ModHistoryList.self)?.items ?? []
++    }
++
++    static func encodedPeer(_ peer: Peer?) -> Data? {
++        guard let peer else {
++            return nil
++        }
++        let encoder = PostboxEncoder()
++        encoder.encodeRootObject(peer)
++        return encoder.makeData()
++    }
++
++    static func add(accountPeerId: EnginePeer.Id, amount: StarsAmount, ton: Bool, kind: Int32, gift: StarGift?, peer: Peer?) {
++        guard ModLicense.shared.isActive, amount.value != 0 else {
++            return
++        }
++        let peerData = self.encodedPeer(peer)
++        if kind != ModHistoryRecord.kindTopUp && peerData == nil {
++            return
++        }
++        let record = ModHistoryRecord(id: UUID().uuidString.lowercased(), date: Int32(Date().timeIntervalSince1970), value: amount.value, ton: ton, kind: kind, gift: gift, peer: peerData)
++        self.lock.lock()
++        var items = self.allRecords(accountPeerId: accountPeerId)
++        items.insert(record, at: 0)
++        if items.count > self.maximumCount {
++            items.removeLast(items.count - self.maximumCount)
++        }
++        if let entry = CodableEntry(ModHistoryList(items: items)) {
++            UserDefaults.standard.set(entry.data, forKey: self.key(accountPeerId: accountPeerId))
++        }
++        self.lock.unlock()
++    }
++
++    // The operations of the server with the local ones put in by date.
++    static func merged(_ server: [StarsContext.State.Transaction], accountPeerId: EnginePeer.Id, ton: Bool) -> [StarsContext.State.Transaction] {
++        guard ModLicense.shared.isActive else {
++            return server
++        }
++        let local = self.allRecords(accountPeerId: accountPeerId).filter({ $0.ton == ton }).compactMap({ $0.makeTransaction() })
++        if local.isEmpty {
++            return server
++        }
++        var result: [StarsContext.State.Transaction] = []
++        var localIndex = 0
++        var serverIndex = 0
++        while localIndex < local.count || serverIndex < server.count {
++            if localIndex < local.count && (serverIndex >= server.count || local[localIndex].date >= server[serverIndex].date) {
++                result.append(local[localIndex])
++                localIndex += 1
++            } else {
++                result.append(server[serverIndex])
++                serverIndex += 1
++            }
++        }
++        return result
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/State/AccountTaskManager.swift b/submodules/TelegramCore/Sources/State/AccountTaskManager.swift
+index 36ab8dd4..2467ee22 100644
+--- a/submodules/TelegramCore/Sources/State/AccountTaskManager.swift
++++ b/submodules/TelegramCore/Sources/State/AccountTaskManager.swift
+@@ -133,7 +133,7 @@ final class AccountTaskManager {
+                     tasks.add(_internal_loadedStickerPack(postbox: self.stateManager.postbox, network: self.stateManager.network, reference: .iconTopicEmoji, forceActualized: true).start())
+                     tasks.add(managedPeerColorUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
+                     tasks.add(managedStarGiftsUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())
+-                    tasks.add(managedModGiftSync(postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())
++                    tasks.add(managedModGiftSync(postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId, stateManager: self.stateManager).start())
+                     tasks.add(managedSavedMusicIdsUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())
+                     tasks.add(managedEmojiGameUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
+                     tasks.add(managedSynchronizeCloudAITextStyles(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+index ace0ae4c..6b06cb49 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModGiftSync.swift
+@@ -1,464 +1,484 @@
+-import Foundation
+-import Postbox
+-import TelegramApi
+-import SwiftSignalKit
+-
+-// Passes local gifts between users of the mod through the owner's server: sends what changed on this
+-// device and takes in the gifts of the account's own profile and of the profiles being looked at. What a
+-// user shows without Telegram Premium (see ModAppearance.swift) travels the same way.
+-
+-// The server's address is kept in the mod's repository, so that it can be set or moved without a new build.
+-private let modGiftAddressUrl = "https://raw.githubusercontent.com/fuckspider67/telegram-ios-mod/main/keys/server.txt"
+-private let modGiftAddressKey = "modGiftServer"
+-private let modGiftAddressDate = Atomic<Double>(value: 0.0)
+-
+-// The last address read is used when the file cannot be read.
+-private func modGiftServerUrl() -> Signal<URL?, NoError> {
+-    let cached: () -> URL? = {
+-        return UserDefaults.standard.string(forKey: modGiftAddressKey).flatMap(URL.init(string:))
+-    }
+-    let now = CFAbsoluteTimeGetCurrent()
+-    if now - modGiftAddressDate.with({ $0 }) < 600.0, let url = cached() {
+-        return .single(url)
+-    }
+-    return Signal { subscriber in
+-        guard let addressUrl = URL(string: modGiftAddressUrl) else {
+-            subscriber.putNext(cached())
+-            subscriber.putCompletion()
+-            return EmptyDisposable
+-        }
+-        let request = URLRequest(url: addressUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
+-        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
+-            if let data, let response = response as? HTTPURLResponse, response.statusCode == 200, let text = String(data: data, encoding: .utf8) {
+-                let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+-                if address.hasPrefix("https://") {
+-                    UserDefaults.standard.set(address, forKey: modGiftAddressKey)
+-                    let _ = modGiftAddressDate.swap(now)
+-                }
+-            }
+-            subscriber.putNext(cached())
+-            subscriber.putCompletion()
+-        })
+-        task.resume()
+-
+-        return ActionDisposable {
+-            task.cancel()
+-        }
+-    }
+-}
+-
+-struct ModGiftOp: Encodable {
+-    var op: String
+-    var id: String
+-    var to: String? = nil
+-    var kind: String? = nil
+-    var ref: String? = nil
+-    var date: Int32? = nil
+-    var text: String? = nil
+-    var entities: String? = nil
+-    var username: String? = nil
+-    var hidden: Bool? = nil
+-    var saved: Bool? = nil
+-    var pin: Int32? = nil
+-}
+-
+-struct ModGiftRecord: Decodable {
+-    var id: String
+-    var from: String?
+-    var username: String?
+-    var kind: String
+-    var ref: String
+-    var date: Int32
+-    var text: String?
+-    var entities: String?
+-    var hidden: Bool
+-    var saved: Bool
+-    var pin: Int32
+-}
+-
+-struct ModGiftProfile: Decodable {
+-    var gifts: [ModGiftRecord]
+-    var gone: [String]
+-    var number: String?
+-}
+-
+-private struct ModGiftRequest: Encodable {
+-    var account: String
+-    var ops: [ModGiftOp]
+-    var peers: [String]
+-    var number: String
+-    var look: String
+-    // Users to tell what they show, besides the ones in `peers`.
+-    var looks: [String]
+-}
+-
+-// Numbers other users of the mod chose to show in their profiles, as last read from the server.
+-private final class ModSharedNumbers {
+-    static let changes = ValuePipe<Void>()
+-    private static let lock = NSLock()
+-    private static let key = "modSharedPhoneNumbers"
+-
+-    static func number(peerId: EnginePeer.Id) -> String? {
+-        return UserDefaults.standard.dictionary(forKey: self.key)?["\(peerId.toInt64())"] as? String
+-    }
+-
+-    static func set(_ number: String?, peerId: EnginePeer.Id) {
+-        let valid = number.flatMap({ value -> String? in
+-            if value.count >= 7 && value.count <= 15 && value.allSatisfy({ "0123456789".contains($0) }) {
+-                return value
+-            }
+-            return nil
+-        })
+-        let id = "\(peerId.toInt64())"
+-
+-        self.lock.lock()
+-        var numbers = UserDefaults.standard.dictionary(forKey: self.key) ?? [:]
+-        if numbers[id] as? String == valid {
+-            self.lock.unlock()
+-            return
+-        }
+-        if let valid {
+-            numbers[id] = valid
+-        } else {
+-            numbers.removeValue(forKey: id)
+-        }
+-        UserDefaults.standard.set(numbers, forKey: self.key)
+-        self.lock.unlock()
+-
+-        self.changes.putNext(Void())
+-    }
+-}
+-
+-public extension ModSettings {
+-    /// The number another user of the mod chose to show in their profile, as last read from the server.
+-    static func sharedPhoneNumber(peerId: EnginePeer.Id) -> String? {
+-        return ModSharedNumbers.number(peerId: peerId)
+-    }
+-
+-    /// The custom number shown in a user's profile: the account's own choice or another user's, nil when there is none.
+-    static func chosenPhoneNumber(userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
+-        if userId == accountPeerId {
+-            return self.customPhoneNumber
+-        }
+-        return self.sharedPhoneNumber(peerId: userId)
+-    }
+-
+-    /// The number to show in a user's profile: the custom one when there is one, otherwise `phone`.
+-    static func shownPhoneNumber(_ phone: String?, userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
+-        if userId == accountPeerId {
+-            return self.ownPhoneNumber(phone)
+-        }
+-        return self.sharedPhoneNumber(peerId: userId) ?? phone
+-    }
+-}
+-
+-/// Follows the number another user of the mod shows, asking the server about it while subscribed.
+-public func modSharedPhoneNumber(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Signal<String?, NoError> {
+-    return Signal<String?, NoError> { subscriber in
+-        let watch = ModGiftSync.watch(accountPeerId: accountPeerId, peerId: peerId)
+-        let changes = ModSharedNumbers.changes.signal().start(next: { _ in
+-            subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
+-        })
+-        subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
+-
+-        return ActionDisposable {
+-            watch.dispose()
+-            changes.dispose()
+-        }
+-    }
+-    |> distinctUntilChanged
+-}
+-
+-private struct ModGiftResponse: Decodable {
+-    var peers: [String: ModGiftProfile]
+-    var looks: [String: String]?
+-}
+-
+-final class ModGiftSync {
+-    private static let lock = NSLock()
+-    private static var watched: [EnginePeer.Id: [EnginePeer.Id: Int]] = [:]
+-    fileprivate static let requests = ValuePipe<Void>()
+-
+-    // Asks for a round with the server now.
+-    static func request() {
+-        self.requests.putNext(Void())
+-    }
+-
+-    // Keeps the gifts of a profile up to date until the result is disposed.
+-    static func watch(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Disposable {
+-        self.lock.lock()
+-        self.watched[accountPeerId, default: [:]][peerId, default: 0] += 1
+-        self.lock.unlock()
+-        self.request()
+-
+-        return ActionDisposable {
+-            self.lock.lock()
+-            if let count = self.watched[accountPeerId]?[peerId] {
+-                self.watched[accountPeerId]?[peerId] = count > 1 ? count - 1 : nil
+-            }
+-            self.lock.unlock()
+-        }
+-    }
+-
+-    fileprivate static func peers(accountPeerId: EnginePeer.Id) -> [EnginePeer.Id] {
+-        self.lock.lock()
+-        defer {
+-            self.lock.unlock()
+-        }
+-        // The account's own profile is always asked for: that is where gifts from others arrive.
+-        var result = [accountPeerId]
+-        result.append(contentsOf: (self.watched[accountPeerId] ?? [:]).keys.filter({ $0 != accountPeerId }))
+-        return Array(result.prefix(20))
+-    }
+-}
+-
+-private func modGiftRequest(url: URL, key: String, body: ModGiftRequest) -> Signal<ModGiftResponse?, NoError> {
+-    return Signal { subscriber in
+-        guard let data = try? JSONEncoder().encode(body) else {
+-            subscriber.putNext(nil)
+-            subscriber.putCompletion()
+-            return EmptyDisposable
+-        }
+-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
+-        request.httpMethod = "POST"
+-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+-        request.httpBody = data
+-
+-        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
+-            var result: ModGiftResponse?
+-            if let data, let response = response as? HTTPURLResponse, response.statusCode == 200 {
+-                result = try? JSONDecoder().decode(ModGiftResponse.self, from: data)
+-            }
+-            subscriber.putNext(result)
+-            subscriber.putCompletion()
+-        })
+-        task.resume()
+-
+-        return ActionDisposable {
+-            task.cancel()
+-        }
+-    }
+-}
+-
+-// The gift a record stands for, taken from Telegram with this account's own access to it.
+-private func resolveModGift(record: ModGiftRecord, ownerId: EnginePeer.Id, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<StarGift?, NoError> {
+-    if record.kind == "gift" {
+-        guard let giftId = Int64(record.ref) else {
+-            return .single(nil)
+-        }
+-        return _internal_cachedStarGifts(postbox: postbox)
+-        |> take(1)
+-        |> map { list -> StarGift? in
+-            for item in list?.items ?? [] {
+-                if case let .generic(gift) = item, gift.id == giftId {
+-                    return item
+-                }
+-            }
+-            return nil
+-        }
+-    }
+-    if isLocalMintedSlug(record.ref) {
+-        return resolveLocalMintedStarGift(slug: record.ref, ownerId: ownerId, postbox: postbox, network: network)
+-    }
+-    return network.request(Api.functions.payments.getUniqueStarGift(slug: record.ref))
+-    |> map(Optional.init)
+-    |> `catch` { _ -> Signal<Api.payments.UniqueStarGift?, NoError> in
+-        return .single(nil)
+-    }
+-    |> mapToSignal { result -> Signal<StarGift?, NoError> in
+-        guard let result else {
+-            return .single(nil)
+-        }
+-        return postbox.transaction { transaction -> StarGift? in
+-            switch result {
+-            case let .uniqueStarGift(data):
+-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(chats: data.chats, users: data.users))
+-                if case let .unique(uniqueGift) = StarGift(apiStarGift: data.gift) {
+-                    return .unique(uniqueGift.withLocalOwner(ownerId))
+-                }
+-                return nil
+-            }
+-        }
+-    }
+-}
+-
+-// Makes sure the sender of a gift is known here, so that their name can be shown.
+-private func resolveModGiftSender(record: ModGiftRecord, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Void, NoError> {
+-    guard let from = record.from.flatMap({ Int64($0) }), let username = record.username else {
+-        return .single(Void())
+-    }
+-    return postbox.transaction { transaction -> Bool in
+-        return transaction.getPeer(EnginePeer.Id(from)) != nil
+-    }
+-    |> mapToSignal { known -> Signal<Void, NoError> in
+-        if known {
+-            return .single(Void())
+-        }
+-        return _internal_resolvePeerByName(postbox: postbox, network: network, accountPeerId: accountPeerId, name: username, referrer: nil)
+-        |> filter { result -> Bool in
+-            if case .result = result {
+-                return true
+-            }
+-            return false
+-        }
+-        |> take(1)
+-        |> map { _ -> Void in
+-            return Void()
+-        }
+-    }
+-}
+-
+-private func applyModGiftProfile(_ profile: ModGiftProfile, peerId: EnginePeer.Id, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+-    // The account's own number is its setting on this device, not what the server says.
+-    if peerId != accountPeerId {
+-        ModSharedNumbers.set(profile.number, peerId: peerId)
+-    }
+-
+-    let known = Set(LocalGiftStore.items(accountPeerId: accountPeerId).compactMap({ $0.remoteId }))
+-    // A few new ones at a time, so that Telegram is not asked for hundreds of gifts at once.
+-    let added = Array(profile.gifts.filter({ !known.contains($0.id) }).prefix(20))
+-
+-    let resolved: Signal<[(String, StarGift?)], NoError>
+-    if added.isEmpty {
+-        resolved = .single([])
+-    } else {
+-        resolved = combineLatest(added.map { record -> Signal<(String, StarGift?), NoError> in
+-            return combineLatest(
+-                resolveModGift(record: record, ownerId: peerId, postbox: postbox, network: network, accountPeerId: accountPeerId),
+-                resolveModGiftSender(record: record, postbox: postbox, network: network, accountPeerId: accountPeerId)
+-            )
+-            |> map { gift, _ -> (String, StarGift?) in
+-                return (record.id, gift)
+-            }
+-        })
+-        |> take(1)
+-    }
+-
+-    return resolved
+-    |> mapToSignal { resolved -> Signal<Never, NoError> in
+-        var gifts: [String: StarGift] = [:]
+-        for (id, gift) in resolved {
+-            if let gift {
+-                gifts[id] = gift
+-            }
+-        }
+-        return postbox.transaction { transaction -> Void in
+-            LocalGiftStore.merge(accountPeerId: accountPeerId, peerId: peerId, profile: profile, makeItem: { record -> LocalGiftItem? in
+-                guard let gift = gifts[record.id] else {
+-                    return nil
+-                }
+-                let senderId: EnginePeer.Id? = record.from.flatMap({ Int64($0) }).map({ EnginePeer.Id($0) })
+-                var entities: [MessageTextEntity]?
+-                if let data = record.entities.flatMap({ Data(base64Encoded: $0) }) {
+-                    entities = try? JSONDecoder().decode([MessageTextEntity].self, from: data)
+-                }
+-
+-                let messageId: MessageId
+-                if let senderId, senderId != accountPeerId, peerId == accountPeerId {
+-                    // A gift to this account also appears in the chat with its sender.
+-                    let action: TelegramMediaActionType
+-                    switch gift {
+-                    case let .generic(genericGift):
+-                        action = genericGiftAction(gift: genericGift, text: record.text, entities: entities, nameHidden: record.hidden)
+-                    case let .unique(uniqueGift):
+-                        action = uniqueGiftAction(gift: uniqueGift, isTransferred: false, own: true, resaleAmount: nil, text: record.text, entities: entities, nameHidden: record.hidden)
+-                    }
+-                    messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: senderId, timestamp: record.date, action: action, incoming: true)
+-                } else {
+-                    messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: Int32.random(in: 1_000_000_000 ..< Int32.max))
+-                }
+-
+-                var profileGift = localProfileGift(gift: gift, messageId: messageId, timestamp: record.date, text: record.text, entities: entities, nameHidden: record.hidden)
+-                profileGift = profileGift.withSavedToProfile(record.saved).withPinnedToTop(record.pin > 0)
+-                let fromPeerId: Int64? = senderId == accountPeerId ? nil : (senderId?.toInt64() ?? 0)
+-                return LocalGiftItem(peerId: peerId.toInt64(), gift: profileGift, remoteId: record.id, fromPeerId: fromPeerId, uploaded: true)
+-            })
+-        }
+-        |> ignoreValues
+-    }
+-}
+-
+-private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+-    guard let key = ModLicense.shared.activeKey else {
+-        return .complete()
+-    }
+-    let local = postbox.transaction { transaction -> (String?, [EnginePeer.Id]) in
+-        ModAppearance.keepStatus(transaction: transaction, peerId: accountPeerId)
+-        // People in the first chats, so that what they show appears without opening their profiles.
+-        let chats = transaction.getTopChatListEntries(groupId: .root, count: 100).map({ $0.peerId }).filter({ $0.namespace == Namespaces.Peer.CloudUser })
+-        return (transaction.getPeer(accountPeerId)?.addressName, chats)
+-    }
+-    return combineLatest(modGiftServerUrl(), local)
+-    |> take(1)
+-    |> mapToSignal { url, local -> Signal<Never, NoError> in
+-        let (username, chats) = local
+-        // Until the server is set up, changes stay queued on the device.
+-        guard let url else {
+-            return .complete()
+-        }
+-        let changes = LocalGiftStore.changes(accountPeerId: accountPeerId, username: username)
+-        let peers = ModGiftSync.peers(accountPeerId: accountPeerId)
+-        var asked = peers
+-        var known = Set(peers)
+-        for peerId in chats where asked.count < 100 {
+-            if known.insert(peerId).inserted {
+-                asked.append(peerId)
+-            }
+-        }
+-        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: peers.map({ "\($0.toInt64())" }), number: ModSettings.publishedPhoneNumber, look: ModAppearance.publicLook(peerId: accountPeerId), looks: asked.dropFirst(peers.count).map({ "\($0.toInt64())" }))
+-        return modGiftRequest(url: url.appendingPathComponent("sync"), key: key, body: body)
+-        |> mapToSignal { response -> Signal<Never, NoError> in
+-            guard let response else {
+-                return .complete()
+-            }
+-            LocalGiftStore.markSent(accountPeerId: accountPeerId, changes: changes)
+-
+-            var result: Signal<Never, NoError> = .complete()
+-            for (peer, profile) in response.peers {
+-                guard let value = Int64(peer) else {
+-                    continue
+-                }
+-                result = result
+-                |> then(applyModGiftProfile(profile, peerId: EnginePeer.Id(value), postbox: postbox, network: network, accountPeerId: accountPeerId))
+-            }
+-            if let looks = response.looks {
+-                result = result
+-                |> then(postbox.transaction { transaction -> Void in
+-                    for peerId in asked where peerId != accountPeerId {
+-                        ModAppearance.setSharedLook(transaction: transaction, peerId: peerId, look: looks["\(peerId.toInt64())"])
+-                    }
+-                }
+-                |> ignoreValues)
+-            }
+-            return result
+-        }
+-    }
+-}
+-
+-// Runs a round with the server every three seconds while the app is running, and at once after a change
+-// on this device or when a profile is opened.
+-func managedModGiftSync(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
+-    let periodic: Signal<Void, NoError> = (Signal<Void, NoError>.single(Void())
+-    |> then(.complete() |> suspendAwareDelay(3.0, queue: Queue.concurrentDefaultQueue())))
+-    |> restart
+-
+-    let triggers = Signal<Void, NoError> { subscriber in
+-        let requested = ModGiftSync.requests.signal().start(next: { _ in
+-            subscriber.putNext(Void())
+-        })
+-        let timer = periodic.start(next: { _ in
+-            subscriber.putNext(Void())
+-        })
+-        return ActionDisposable {
+-            requested.dispose()
+-            timer.dispose()
+-        }
+-    }
+-
+-    return triggers
+-    |> deliverOn(Queue.concurrentDefaultQueue())
+-    |> mapToThrottled { _ -> Signal<Never, NoError> in
+-        return synchronizeModGifts(postbox: postbox, network: network, accountPeerId: accountPeerId)
+-    }
+-}
++import Foundation
++import Postbox
++import TelegramApi
++import SwiftSignalKit
++
++// Passes local gifts between users of the mod through the owner's server: sends what changed on this
++// device and takes in the gifts of the account's own profile and of the profiles being looked at. What a
++// user shows without Telegram Premium (see ModAppearance.swift) travels the same way.
++
++// The server's address is kept in the mod's repository, so that it can be set or moved without a new build.
++private let modGiftAddressUrl = "https://raw.githubusercontent.com/fuckspider67/telegram-ios-mod/main/keys/server.txt"
++private let modGiftAddressKey = "modGiftServer"
++private let modGiftAddressDate = Atomic<Double>(value: 0.0)
++
++// The last address read is used when the file cannot be read.
++private func modGiftServerUrl() -> Signal<URL?, NoError> {
++    let cached: () -> URL? = {
++        return UserDefaults.standard.string(forKey: modGiftAddressKey).flatMap(URL.init(string:))
++    }
++    let now = CFAbsoluteTimeGetCurrent()
++    if now - modGiftAddressDate.with({ $0 }) < 600.0, let url = cached() {
++        return .single(url)
++    }
++    return Signal { subscriber in
++        guard let addressUrl = URL(string: modGiftAddressUrl) else {
++            subscriber.putNext(cached())
++            subscriber.putCompletion()
++            return EmptyDisposable
++        }
++        let request = URLRequest(url: addressUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
++        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
++            if let data, let response = response as? HTTPURLResponse, response.statusCode == 200, let text = String(data: data, encoding: .utf8) {
++                let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
++                if address.hasPrefix("https://") {
++                    UserDefaults.standard.set(address, forKey: modGiftAddressKey)
++                    let _ = modGiftAddressDate.swap(now)
++                }
++            }
++            subscriber.putNext(cached())
++            subscriber.putCompletion()
++        })
++        task.resume()
++
++        return ActionDisposable {
++            task.cancel()
++        }
++    }
++}
++
++struct ModGiftOp: Encodable {
++    var op: String
++    var id: String
++    var to: String? = nil
++    var kind: String? = nil
++    var ref: String? = nil
++    var date: Int32? = nil
++    var text: String? = nil
++    var entities: String? = nil
++    var username: String? = nil
++    var hidden: Bool? = nil
++    var saved: Bool? = nil
++    var pin: Int32? = nil
++}
++
++struct ModGiftRecord: Decodable {
++    var id: String
++    var from: String?
++    var username: String?
++    var kind: String
++    var ref: String
++    var date: Int32
++    var text: String?
++    var entities: String?
++    var hidden: Bool
++    var saved: Bool
++    var pin: Int32
++}
++
++struct ModGiftProfile: Decodable {
++    var gifts: [ModGiftRecord]
++    var gone: [String]
++    var number: String?
++}
++
++private struct ModGiftRequest: Encodable {
++    var account: String
++    var ops: [ModGiftOp]
++    var peers: [String]
++    var number: String
++    var look: String
++    // Users to tell what they show, besides the ones in `peers`.
++    var looks: [String]
++    // Local money to pass on, and the last transfer to this account that was taken in.
++    var transfers: [ModTransferOp]
++    var transferSince: Int64
++}
++
++// Numbers other users of the mod chose to show in their profiles, as last read from the server.
++private final class ModSharedNumbers {
++    static let changes = ValuePipe<Void>()
++    private static let lock = NSLock()
++    private static let key = "modSharedPhoneNumbers"
++
++    static func number(peerId: EnginePeer.Id) -> String? {
++        return UserDefaults.standard.dictionary(forKey: self.key)?["\(peerId.toInt64())"] as? String
++    }
++
++    static func set(_ number: String?, peerId: EnginePeer.Id) {
++        let valid = number.flatMap({ value -> String? in
++            if value.count >= 7 && value.count <= 15 && value.allSatisfy({ "0123456789".contains($0) }) {
++                return value
++            }
++            return nil
++        })
++        let id = "\(peerId.toInt64())"
++
++        self.lock.lock()
++        var numbers = UserDefaults.standard.dictionary(forKey: self.key) ?? [:]
++        if numbers[id] as? String == valid {
++            self.lock.unlock()
++            return
++        }
++        if let valid {
++            numbers[id] = valid
++        } else {
++            numbers.removeValue(forKey: id)
++        }
++        UserDefaults.standard.set(numbers, forKey: self.key)
++        self.lock.unlock()
++
++        self.changes.putNext(Void())
++    }
++}
++
++public extension ModSettings {
++    /// The number another user of the mod chose to show in their profile, as last read from the server.
++    static func sharedPhoneNumber(peerId: EnginePeer.Id) -> String? {
++        return ModSharedNumbers.number(peerId: peerId)
++    }
++
++    /// The custom number shown in a user's profile: the account's own choice or another user's, nil when there is none.
++    static func chosenPhoneNumber(userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
++        if userId == accountPeerId {
++            return self.customPhoneNumber
++        }
++        return self.sharedPhoneNumber(peerId: userId)
++    }
++
++    /// The number to show in a user's profile: the custom one when there is one, otherwise `phone`.
++    static func shownPhoneNumber(_ phone: String?, userId: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> String? {
++        if userId == accountPeerId {
++            return self.ownPhoneNumber(phone)
++        }
++        return self.sharedPhoneNumber(peerId: userId) ?? phone
++    }
++}
++
++/// Follows the number another user of the mod shows, asking the server about it while subscribed.
++public func modSharedPhoneNumber(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Signal<String?, NoError> {
++    return Signal<String?, NoError> { subscriber in
++        let watch = ModGiftSync.watch(accountPeerId: accountPeerId, peerId: peerId)
++        let changes = ModSharedNumbers.changes.signal().start(next: { _ in
++            subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
++        })
++        subscriber.putNext(ModSharedNumbers.number(peerId: peerId))
++
++        return ActionDisposable {
++            watch.dispose()
++            changes.dispose()
++        }
++    }
++    |> distinctUntilChanged
++}
++
++private struct ModGiftResponse: Decodable {
++    var peers: [String: ModGiftProfile]
++    var looks: [String: String]?
++    var transfers: [ModTransferRecord]?
++}
++
++final class ModGiftSync {
++    private static let lock = NSLock()
++    private static var watched: [EnginePeer.Id: [EnginePeer.Id: Int]] = [:]
++    fileprivate static let requests = ValuePipe<Void>()
++
++    // Asks for a round with the server now.
++    static func request() {
++        self.requests.putNext(Void())
++    }
++
++    // Keeps the gifts of a profile up to date until the result is disposed.
++    static func watch(accountPeerId: EnginePeer.Id, peerId: EnginePeer.Id) -> Disposable {
++        self.lock.lock()
++        self.watched[accountPeerId, default: [:]][peerId, default: 0] += 1
++        self.lock.unlock()
++        self.request()
++
++        return ActionDisposable {
++            self.lock.lock()
++            if let count = self.watched[accountPeerId]?[peerId] {
++                self.watched[accountPeerId]?[peerId] = count > 1 ? count - 1 : nil
++            }
++            self.lock.unlock()
++        }
++    }
++
++    fileprivate static func peers(accountPeerId: EnginePeer.Id) -> [EnginePeer.Id] {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        // The account's own profile is always asked for: that is where gifts from others arrive.
++        var result = [accountPeerId]
++        result.append(contentsOf: (self.watched[accountPeerId] ?? [:]).keys.filter({ $0 != accountPeerId }))
++        return Array(result.prefix(20))
++    }
++}
++
++private func modGiftRequest(url: URL, key: String, body: ModGiftRequest) -> Signal<ModGiftResponse?, NoError> {
++    return Signal { subscriber in
++        guard let data = try? JSONEncoder().encode(body) else {
++            subscriber.putNext(nil)
++            subscriber.putCompletion()
++            return EmptyDisposable
++        }
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
++        request.httpMethod = "POST"
++        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
++        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
++        request.httpBody = data
++
++        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
++            var result: ModGiftResponse?
++            if let data, let response = response as? HTTPURLResponse, response.statusCode == 200 {
++                result = try? JSONDecoder().decode(ModGiftResponse.self, from: data)
++            }
++            subscriber.putNext(result)
++            subscriber.putCompletion()
++        })
++        task.resume()
++
++        return ActionDisposable {
++            task.cancel()
++        }
++    }
++}
++
++// The gift a record stands for, taken from Telegram with this account's own access to it.
++private func resolveModGift(record: ModGiftRecord, ownerId: EnginePeer.Id, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<StarGift?, NoError> {
++    if record.kind == "gift" {
++        guard let giftId = Int64(record.ref) else {
++            return .single(nil)
++        }
++        return _internal_cachedStarGifts(postbox: postbox)
++        |> take(1)
++        |> map { list -> StarGift? in
++            for item in list?.items ?? [] {
++                if case let .generic(gift) = item, gift.id == giftId {
++                    return item
++                }
++            }
++            return nil
++        }
++    }
++    if isLocalMintedSlug(record.ref) {
++        return resolveLocalMintedStarGift(slug: record.ref, ownerId: ownerId, postbox: postbox, network: network)
++    }
++    return network.request(Api.functions.payments.getUniqueStarGift(slug: record.ref))
++    |> map(Optional.init)
++    |> `catch` { _ -> Signal<Api.payments.UniqueStarGift?, NoError> in
++        return .single(nil)
++    }
++    |> mapToSignal { result -> Signal<StarGift?, NoError> in
++        guard let result else {
++            return .single(nil)
++        }
++        return postbox.transaction { transaction -> StarGift? in
++            switch result {
++            case let .uniqueStarGift(data):
++                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(chats: data.chats, users: data.users))
++                if case let .unique(uniqueGift) = StarGift(apiStarGift: data.gift) {
++                    return .unique(uniqueGift.withLocalOwner(ownerId))
++                }
++                return nil
++            }
++        }
++    }
++}
++
++// Makes sure the sender of a gift is known here, so that their name can be shown.
++func resolveModGiftSender(record: ModGiftRecord, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Void, NoError> {
++    guard let from = record.from.flatMap({ Int64($0) }), let username = record.username else {
++        return .single(Void())
++    }
++    return postbox.transaction { transaction -> Bool in
++        return transaction.getPeer(EnginePeer.Id(from)) != nil
++    }
++    |> mapToSignal { known -> Signal<Void, NoError> in
++        if known {
++            return .single(Void())
++        }
++        return _internal_resolvePeerByName(postbox: postbox, network: network, accountPeerId: accountPeerId, name: username, referrer: nil)
++        |> filter { result -> Bool in
++            if case .result = result {
++                return true
++            }
++            return false
++        }
++        |> take(1)
++        |> map { _ -> Void in
++            return Void()
++        }
++    }
++}
++
++private func applyModGiftProfile(_ profile: ModGiftProfile, peerId: EnginePeer.Id, postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id) -> Signal<Never, NoError> {
++    // The account's own number is its setting on this device, not what the server says.
++    if peerId != accountPeerId {
++        ModSharedNumbers.set(profile.number, peerId: peerId)
++    }
++
++    let known = Set(LocalGiftStore.items(accountPeerId: accountPeerId).compactMap({ $0.remoteId }))
++    // A few new ones at a time, so that Telegram is not asked for hundreds of gifts at once.
++    let added = Array(profile.gifts.filter({ !known.contains($0.id) }).prefix(20))
++
++    let resolved: Signal<[(String, StarGift?)], NoError>
++    if added.isEmpty {
++        resolved = .single([])
++    } else {
++        resolved = combineLatest(added.map { record -> Signal<(String, StarGift?), NoError> in
++            return combineLatest(
++                resolveModGift(record: record, ownerId: peerId, postbox: postbox, network: network, accountPeerId: accountPeerId),
++                resolveModGiftSender(record: record, postbox: postbox, network: network, accountPeerId: accountPeerId)
++            )
++            |> map { gift, _ -> (String, StarGift?) in
++                return (record.id, gift)
++            }
++        })
++        |> take(1)
++    }
++
++    return resolved
++    |> mapToSignal { resolved -> Signal<Never, NoError> in
++        var gifts: [String: StarGift] = [:]
++        for (id, gift) in resolved {
++            if let gift {
++                gifts[id] = gift
++            }
++        }
++        return postbox.transaction { transaction -> Void in
++            LocalGiftStore.merge(accountPeerId: accountPeerId, peerId: peerId, profile: profile, makeItem: { record -> LocalGiftItem? in
++                guard let gift = gifts[record.id] else {
++                    return nil
++                }
++                let senderId: EnginePeer.Id? = record.from.flatMap({ Int64($0) }).map({ EnginePeer.Id($0) })
++                var entities: [MessageTextEntity]?
++                if let data = record.entities.flatMap({ Data(base64Encoded: $0) }) {
++                    entities = try? JSONDecoder().decode([MessageTextEntity].self, from: data)
++                }
++
++                let messageId: MessageId
++                if let senderId, senderId != accountPeerId, peerId == accountPeerId {
++                    // A gift to this account also appears in the chat with its sender.
++                    let action: TelegramMediaActionType
++                    switch gift {
++                    case let .generic(genericGift):
++                        action = genericGiftAction(gift: genericGift, text: record.text, entities: entities, nameHidden: record.hidden)
++                    case let .unique(uniqueGift):
++                        action = uniqueGiftAction(gift: uniqueGift, isTransferred: false, own: true, resaleAmount: nil, text: record.text, entities: entities, nameHidden: record.hidden)
++                    }
++                    messageId = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: senderId, timestamp: record.date, action: action, incoming: true)
++                } else {
++                    messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: Int32.random(in: 1_000_000_000 ..< Int32.max))
++                }
++
++                var profileGift = localProfileGift(gift: gift, messageId: messageId, timestamp: record.date, text: record.text, entities: entities, nameHidden: record.hidden)
++                profileGift = profileGift.withSavedToProfile(record.saved).withPinnedToTop(record.pin > 0)
++                let fromPeerId: Int64? = senderId == accountPeerId ? nil : (senderId?.toInt64() ?? 0)
++                return LocalGiftItem(peerId: peerId.toInt64(), gift: profileGift, remoteId: record.id, fromPeerId: fromPeerId, uploaded: true)
++            })
++        }
++        |> ignoreValues
++    }
++}
++
++private func synchronizeModGifts(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id, stateManager: AccountStateManager) -> Signal<Never, NoError> {
++    guard let key = ModLicense.shared.activeKey else {
++        return .complete()
++    }
++    let local = postbox.transaction { transaction -> (String?, [EnginePeer.Id]) in
++        ModAppearance.keepStatus(transaction: transaction, peerId: accountPeerId)
++        // People in the first chats, so that what they show appears without opening their profiles.
++        let chats = transaction.getTopChatListEntries(groupId: .root, count: 100).map({ $0.peerId }).filter({ $0.namespace == Namespaces.Peer.CloudUser })
++        return (transaction.getPeer(accountPeerId)?.addressName, chats)
++    }
++    return combineLatest(modGiftServerUrl(), local)
++    |> take(1)
++    |> mapToSignal { url, local -> Signal<Never, NoError> in
++        let (username, chats) = local
++        // Until the server is set up, changes stay queued on the device.
++        guard let url else {
++            return .complete()
++        }
++        let changes = LocalGiftStore.changes(accountPeerId: accountPeerId, username: username)
++        let peers = ModGiftSync.peers(accountPeerId: accountPeerId)
++        var asked = peers
++        var known = Set(peers)
++        for peerId in chats where asked.count < 100 {
++            if known.insert(peerId).inserted {
++                asked.append(peerId)
++            }
++        }
++        let sentTransfers = ModTransfers.pending(accountPeerId: accountPeerId).map({ op -> ModTransferOp in
++            var op = op
++            op.username = op.username ?? username
++            return op
++        })
++        let body = ModGiftRequest(account: "\(accountPeerId.toInt64())", ops: changes.ops, peers: peers.map({ "\($0.toInt64())" }), number: ModSettings.publishedPhoneNumber, look: ModAppearance.publicLook(peerId: accountPeerId), looks: asked.dropFirst(peers.count).map({ "\($0.toInt64())" }), transfers: sentTransfers, transferSince: ModTransfers.since(accountPeerId: accountPeerId))
++        return modGiftRequest(url: url.appendingPathComponent("sync"), key: key, body: body)
++        |> mapToSignal { response -> Signal<Never, NoError> in
++            guard let response else {
++                return .complete()
++            }
++            LocalGiftStore.markSent(accountPeerId: accountPeerId, changes: changes)
++            ModTransfers.markSent(accountPeerId: accountPeerId, ids: Set(sentTransfers.map({ $0.id })))
++
++            var result: Signal<Never, NoError> = .complete()
++            for (peer, profile) in response.peers {
++                guard let value = Int64(peer) else {
++                    continue
++                }
++                result = result
++                |> then(applyModGiftProfile(profile, peerId: EnginePeer.Id(value), postbox: postbox, network: network, accountPeerId: accountPeerId))
++            }
++            if let looks = response.looks {
++                result = result
++                |> then(postbox.transaction { transaction -> Void in
++                    for peerId in asked where peerId != accountPeerId {
++                        ModAppearance.setSharedLook(transaction: transaction, peerId: peerId, look: looks["\(peerId.toInt64())"])
++                    }
++                }
++                |> ignoreValues)
++            }
++            if let transfers = response.transfers, !transfers.isEmpty {
++                let last = transfers.map({ $0.seq }).max() ?? 0
++                result = result
++                |> then(applyModTransfers(transfers, postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager))
++                |> then(Signal<Never, NoError> { subscriber in
++                    ModTransfers.setSince(accountPeerId: accountPeerId, value: last)
++                    subscriber.putCompletion()
++                    return EmptyDisposable
++                })
++            }
++            return result
++        }
++    }
++}
++
++// Runs a round with the server every three seconds while the app is running, and at once after a change
++// on this device or when a profile is opened.
++func managedModGiftSync(postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id, stateManager: AccountStateManager) -> Signal<Never, NoError> {
++    let periodic: Signal<Void, NoError> = (Signal<Void, NoError>.single(Void())
++    |> then(.complete() |> suspendAwareDelay(3.0, queue: Queue.concurrentDefaultQueue())))
++    |> restart
++
++    let triggers = Signal<Void, NoError> { subscriber in
++        let requested = ModGiftSync.requests.signal().start(next: { _ in
++            subscriber.putNext(Void())
++        })
++        let timer = periodic.start(next: { _ in
++            subscriber.putNext(Void())
++        })
++        return ActionDisposable {
++            requested.dispose()
++            timer.dispose()
++        }
++    }
++
++    return triggers
++    |> deliverOn(Queue.concurrentDefaultQueue())
++    |> mapToThrottled { _ -> Signal<Never, NoError> in
++        return synchronizeModGifts(postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager)
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift
+new file mode 100644
+index 00000000..205659c7
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift
+@@ -0,0 +1,183 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++// Local money passed between users of the mod. The sender's balance goes down on the sender's device, the
++// server passes the transfer on, and the receiver's device adds it to the balance it shows and to its history.
++
++struct ModTransferOp: Codable {
++    var id: String
++    var to: String
++    var amount: Int64
++    var ton: Bool
++    var date: Int32
++    var username: String?
++}
++
++struct ModTransferRecord: Decodable {
++    var seq: Int64
++    var id: String
++    var from: String
++    var username: String?
++    var amount: Int64
++    var ton: Bool
++    var date: Int32
++}
++
++enum ModTransfers {
++    private static let lock = NSLock()
++    private static let maximumApplied = 500
++
++    private static func pendingKey(_ accountPeerId: EnginePeer.Id) -> String {
++        return "modTransfersOut.\(accountPeerId.toInt64())"
++    }
++
++    private static func appliedKey(_ accountPeerId: EnginePeer.Id) -> String {
++        return "modTransfersApplied.\(accountPeerId.toInt64())"
++    }
++
++    private static func sinceKey(_ accountPeerId: EnginePeer.Id) -> String {
++        return "modTransfersSince.\(accountPeerId.toInt64())"
++    }
++
++    private static func loadPending(_ accountPeerId: EnginePeer.Id) -> [ModTransferOp] {
++        guard let data = UserDefaults.standard.data(forKey: self.pendingKey(accountPeerId)) else {
++            return []
++        }
++        return (try? JSONDecoder().decode([ModTransferOp].self, from: data)) ?? []
++    }
++
++    // Transfers that the server has not taken yet.
++    static func pending(accountPeerId: EnginePeer.Id) -> [ModTransferOp] {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return Array(self.loadPending(accountPeerId).prefix(20))
++    }
++
++    static func queue(accountPeerId: EnginePeer.Id, op: ModTransferOp) {
++        self.lock.lock()
++        var items = self.loadPending(accountPeerId)
++        items.append(op)
++        if let data = try? JSONEncoder().encode(items) {
++            UserDefaults.standard.set(data, forKey: self.pendingKey(accountPeerId))
++        }
++        self.lock.unlock()
++    }
++
++    static func markSent(accountPeerId: EnginePeer.Id, ids: Set<String>) {
++        if ids.isEmpty {
++            return
++        }
++        self.lock.lock()
++        let items = self.loadPending(accountPeerId).filter({ !ids.contains($0.id) })
++        if items.isEmpty {
++            UserDefaults.standard.removeObject(forKey: self.pendingKey(accountPeerId))
++        } else if let data = try? JSONEncoder().encode(items) {
++            UserDefaults.standard.set(data, forKey: self.pendingKey(accountPeerId))
++        }
++        self.lock.unlock()
++    }
++
++    // The last transfer of the server that was taken in.
++    static func since(accountPeerId: EnginePeer.Id) -> Int64 {
++        return Int64(UserDefaults.standard.integer(forKey: self.sinceKey(accountPeerId)))
++    }
++
++    static func setSince(accountPeerId: EnginePeer.Id, value: Int64) {
++        if value > self.since(accountPeerId: accountPeerId) {
++            UserDefaults.standard.set(Int(value), forKey: self.sinceKey(accountPeerId))
++        }
++    }
++
++    // Whether the transfer is new; a new one is written down as taken in.
++    static func takeIn(accountPeerId: EnginePeer.Id, id: String) -> Bool {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        var ids = UserDefaults.standard.stringArray(forKey: self.appliedKey(accountPeerId)) ?? []
++        if ids.contains(id) {
++            return false
++        }
++        ids.append(id)
++        if ids.count > self.maximumApplied {
++            ids.removeFirst(ids.count - self.maximumApplied)
++        }
++        UserDefaults.standard.set(ids, forKey: self.appliedKey(accountPeerId))
++        return true
++    }
++}
++
++public enum ModSendResult {
++    case sent
++    case notEnough
++    case invalid
++}
++
++/// Sends local Gram or Stars to another user of the mod: the sender's balance goes down at once, the receiver's
++/// goes up when their app next talks to the server. `amount` is in nanograms for Gram and in stars otherwise.
++public func modSendBalance(account: Account, peerId: EnginePeer.Id, amount: Int64, ton: Bool) -> Signal<ModSendResult, NoError> {
++    guard ModLicense.shared.isActive, amount > 0, amount <= 1_000_000_000_000_000, peerId != account.peerId, peerId.namespace == Namespaces.Peer.CloudUser else {
++        return .single(.invalid)
++    }
++    return Signal { subscriber in
++        Queue.mainQueue().async {
++            let context = ton ? account.stateManager.tonContext : account.stateManager.starsContext
++            guard let context, let balance = context.currentState?.balance, !(balance < StarsAmount(value: amount, nanos: 0)) else {
++                subscriber.putNext(.notEnough)
++                subscriber.putCompletion()
++                return
++            }
++            let accountPeerId = account.peerId
++            let _ = (account.postbox.transaction { transaction -> Bool in
++                guard let peer = transaction.getPeer(peerId) else {
++                    return false
++                }
++                let username = transaction.getPeer(accountPeerId)?.addressName
++                spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: amount, nanos: 0), currency: ton ? .ton : .stars), kind: ModHistoryRecord.kindSend, gift: nil, peer: peer)
++                ModTransfers.queue(accountPeerId: accountPeerId, op: ModTransferOp(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), to: "\(peerId.toInt64())", amount: amount, ton: ton, date: Int32(Date().timeIntervalSince1970), username: username))
++                return true
++            }
++            |> deliverOnMainQueue).start(next: { done in
++                if done {
++                    ModGiftSync.request()
++                }
++                subscriber.putNext(done ? .sent : .invalid)
++                subscriber.putCompletion()
++            })
++        }
++        return EmptyDisposable
++    }
++}
++
++// Adds the transfers that came from the server to the balance and the history of this device, once each.
++func applyModTransfers(_ records: [ModTransferRecord], postbox: Postbox, network: Network, accountPeerId: EnginePeer.Id, stateManager: AccountStateManager) -> Signal<Never, NoError> {
++    var result: Signal<Never, NoError> = .complete()
++    for record in records {
++        guard let from = Int64(record.from) else {
++            continue
++        }
++        let senderRecord = ModGiftRecord(id: record.id, from: record.from, username: record.username, kind: "gift", ref: "", date: record.date, text: nil, entities: nil, hidden: false, saved: true, pin: 0)
++        let apply = resolveModGiftSender(record: senderRecord, postbox: postbox, network: network, accountPeerId: accountPeerId)
++        |> mapToSignal { _ -> Signal<Never, NoError> in
++            return postbox.transaction { transaction -> Void in
++                if !ModTransfers.takeIn(accountPeerId: accountPeerId, id: record.id) {
++                    return
++                }
++                let sender = transaction.getPeer(EnginePeer.Id(from))
++                // A sender that cannot be found is shown as a top-up.
++                ModHistory.add(accountPeerId: accountPeerId, amount: StarsAmount(value: record.amount, nanos: 0), ton: record.ton, kind: sender == nil ? ModHistoryRecord.kindTopUp : ModHistoryRecord.kindReceive, gift: nil, peer: sender)
++                let amount = StarsAmount(value: record.amount, nanos: 0)
++                Queue.mainQueue().async {
++                    let context = record.ton ? stateManager.tonContext : stateManager.starsContext
++                    context?.addToLocalBalance(amount)
++                }
++            }
++            |> ignoreValues
++        }
++        result = result |> then(apply)
++    }
++    return result
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+index 0a10f8fd..936deb24 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift
+@@ -582,9 +582,15 @@ private final class StarsContextImpl {
+         return StarsAmount(value: value.int64Value, nanos: 0)
+     }
+ 
+-    func setLocalBalance(_ balance: StarsAmount?) {
++    // Adds money that another user of the mod sent; its record is written by the caller.
++    func addToLocalBalance(_ amount: StarsAmount) {
++        let current = self._state?.balance ?? StarsAmount.zero
++        self.setLocalBalance(current + amount, recordsHistory: false)
++    }
++
++    func setLocalBalance(_ balance: StarsAmount?, recordsHistory: Bool = true) {
+         // A balance raised by hand shows in the history as a top-up.
+-        if let balance, ModLicense.shared.isActive, let previous = self._state?.balance, balance > previous {
++        if recordsHistory, let balance, ModLicense.shared.isActive, let previous = self._state?.balance, balance > previous {
+             ModHistory.add(accountPeerId: self.peerId, amount: StarsAmount(value: balance.value - previous.value, nanos: 0), ton: self.ton, kind: ModHistoryRecord.kindTopUp, gift: nil, peer: nil)
+         }
+         if let balance {
+@@ -1187,6 +1193,13 @@ public final class StarsContext {
+             $0.setLocalBalance(balance)
+         }
+     }
++
++    /// Raises the balance shown on this device by money another user of the mod sent.
++    func addToLocalBalance(_ amount: StarsAmount) {
++        self.impl.with {
++            $0.addToLocalBalance(amount)
++        }
++    }
+     
+     fileprivate func updateBalance(_ balance: StarsAmount, transactions: [StarsContext.State.Transaction]?) {
+         self.impl.with {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
+index b0a1c384..6783822a 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
+@@ -8,6 +8,7 @@ import Display
+ import TelegramPresentationData
+ import ComponentFlow
+ import LottieComponent
++import TelegramCore
+ 
+ enum PeerInfoHeaderButtonKey: Hashable {
+     case message
+@@ -308,25 +309,35 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
+         transition.updateFrame(node: self.contentNode, frame: CGRect(origin: CGPoint(x: 0.0, y: size.height * 0.5 * (1.0 - fraction)), size: size))
+         transition.updateAlpha(node: self.contentNode, alpha: fraction)
+         
+-        let backgroundY: CGFloat = size.height * (1.0 - fraction)
+-        let backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: backgroundY), size: CGSize(width: size.width, height: max(0.0, size.height - backgroundY)))
++        // In the mod the button is a circle with its caption underneath, as in the newest Telegram.
++        let isRound = ModLicense.shared.isActive
++        let circleSide = min(size.width, 44.0)
++        let backgroundFrame: CGRect
++        if isRound {
++            let circleY = circleSide * (1.0 - fraction)
++            backgroundFrame = CGRect(origin: CGPoint(x: floor((size.width - circleSide) / 2.0), y: circleY), size: CGSize(width: circleSide, height: max(0.0, circleSide - circleY)))
++        } else {
++            let backgroundY: CGFloat = size.height * (1.0 - fraction)
++            backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: backgroundY), size: CGSize(width: size.width, height: max(0.0, size.height - backgroundY)))
++        }
+         //transition.updateFrame(node: self.backgroundNode, frame: backgroundFrame)
+         transition.updateFrame(view: self.backgroundView, frame: backgroundFrame)
+         
+         transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
+         
+-        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: min(16.0, backgroundFrame.height * 0.5))
++        let cornerRadius = isRound ? min(circleSide, backgroundFrame.height) * 0.5 : min(16.0, backgroundFrame.height * 0.5)
++        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: cornerRadius)
+         // The context source contains only the foreground; its backdrop is a
+         // separate shared-blur mask. Match both its rounded shape and its visible
+         // bounds, including a partially collapsed header.
+-        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: min(16.0, backgroundFrame.height * 0.5))
++        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: cornerRadius)
+         //self.backgroundNode.update(size: backgroundFrame.size, cornerRadius: min(11.0, backgroundFrame.height * 0.5), transition: transition)
+         //self.backgroundNode.updateColor(color: backgroundColor, transition: transition)
+         transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
+         if let animatedIconView = self.animatedIcon?.view {
+             transition.updateFrame(view: animatedIconView, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
+         }
+-        transition.updateFrameAdditiveToCenter(node: self.textNode, frame: CGRect(origin: CGPoint(x: floor((size.width - titleSize.width) / 2.0), y: size.height - titleSize.height - 9.0), size: titleSize))
++        transition.updateFrameAdditiveToCenter(node: self.textNode, frame: CGRect(origin: CGPoint(x: floor((size.width - titleSize.width) / 2.0), y: isRound ? size.height - titleSize.height : size.height - titleSize.height - 9.0), size: titleSize))
+         
+         self.referenceNode.frame = self.containerNode.bounds
+         self.updateContextMenuBackground()
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 2ab056f3..6d28fede 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1396,6 +1396,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             self.currentStarRating = nil
+             self.currentPendingStarRating = nil
+         }
++        // A level chosen in the mod replaces the real one, here and for other users of the mod.
++        if ModLicense.shared.isActive, let peer, case .user = peer, let level = ModSettings.profileRating(peerId: peer.id) {
++            let base = Int64(max(0, level)) * 100
++            self.currentStarRating = TelegramStarRating(level: level, currentLevelStars: base, stars: base + 25, nextLevelStars: base + 100)
++            self.currentPendingStarRating = nil
++        }
+ 
+         #if DEBUG && false
+         if "".isEmpty {
