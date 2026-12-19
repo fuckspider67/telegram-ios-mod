@@ -1,0 +1,129 @@
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index 3e2f0a39..f4b559d5 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -72,6 +72,8 @@ private struct ModPublicLook: Codable, Equatable {
+     var rating: Int32?
+     // The check marks next to the name.
+     var badge: ModBadge?
++    // The local Gram balance of the account, in nanograms, so that other users of the mod can see it.
++    var gram: Int64?
+ }
+ 
+ // The marks that stand next to a name: the blue check after it and an icon of a verifying organisation before it.
+@@ -103,9 +105,11 @@ private struct ModAppearanceState: Codable, Equatable {
+     var music: ModMusic?
+     var rating: Int32?
+     var badge: ModBadge?
++    // Only for another user of the mod: the Gram balance they show.
++    var gram: Int64?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil && self.gram == nil
+     }
+ }
+ 
+@@ -312,6 +316,26 @@ final class ModAppearance {
+         self.invalidateBadge(peerId: peerId)
+     }
+ 
++    // The local Gram balance of this account, when the mod is on and a balance was set.
++    static func ownGram(peerId: PeerId) -> Int64? {
++        guard ModLicense.shared.isActive, let value = UserDefaults.standard.object(forKey: "localBalance.ton.\(peerId.toInt64())") as? NSNumber else {
++            return nil
++        }
++        return value.int64Value
++    }
++
++    // The Gram balance another user of the mod shows.
++    static func sharedGram(peerId: PeerId) -> Int64? {
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.gram
++    }
++
+     static func rating(peerId: PeerId) -> Int32? {
+         self.lock.lock()
+         defer {
+@@ -355,7 +379,7 @@ final class ModAppearance {
+         let state = self.state(peerId: peerId)
+         self.lock.unlock()
+ 
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge)
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge, gram: ModAppearance.ownGram(peerId: peerId))
+         if ModSettings.hasLocalPremium(peerId: peerId) {
+             look.premium = true
+         }
+@@ -381,7 +405,7 @@ final class ModAppearance {
+         self.lock.lock()
+         let key = self.sharedKey(peerId: peerId)
+         var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge {
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge && state.gram == look.gram {
+             self.lock.unlock()
+             return
+         }
+@@ -411,6 +435,7 @@ final class ModAppearance {
+         state.music = look.music
+         state.rating = look.rating
+         state.badge = look.badge
++        state.gram = look.gram
+         self.store(state, key: key)
+         self.lock.unlock()
+         self.invalidateBadge(peerId: peerId)
+@@ -562,6 +587,11 @@ public extension ModSettings {
+         return ModAppearance.rating(peerId: peerId)
+     }
+ 
++    /// The Gram balance another user of the mod shows, in nanograms; nil when they do not use the mod or show none.
++    static func profileGram(peerId: EnginePeer.Id) -> Int64? {
++        return ModAppearance.sharedGram(peerId: peerId)
++    }
++
+     /// Chooses the level shown next to the account's name; nil takes it away.
+     static func setProfileRating(account: Account, level: Int32?) -> Signal<Never, NoError> {
+         let peerId = account.peerId
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 6d28fede..9c53628f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -606,6 +606,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+         var balanceText: String?
+         if ModLicense.shared.isActive, let peer, peer.id == self.context.account.peerId, let balance = self.context.tonContext?.currentState?.balance {
+             balanceText = formatTonAmountText(balance.value, dateTimeFormat: presentationData.dateTimeFormat)
++        } else if ModLicense.shared.isActive, let peer, case .user = peer, peer.id != self.context.account.peerId, let gram = ModSettings.profileGram(peerId: peer.id) {
++            // Another user of the mod: the balance they show, and a tap sends them Gram.
++            balanceText = formatTonAmountText(gram, dateTimeFormat: presentationData.dateTimeFormat)
+         }
+         let isModMusic = ModLicense.shared.isActive && (currentSavedMusic != nil || modMusic != nil || balanceText != nil)
+         let musicHeight: CGFloat = isModMusic ? 44.0 : (hasBackground || self.isAvatarExpanded ? 24.0 : 16.0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index c06c8d6d..b036ad55 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -2534,7 +2534,18 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+             })
+         }
+         self.headerNode.displayBalance = { [weak self] in
+-            guard let self, let tonContext = self.context.tonContext else {
++            guard let self else {
++                return
++            }
++            if self.peerId != self.context.account.peerId {
++                var name = ""
++                if case let .user(user) = self.data?.peer {
++                    name = user.firstName ?? user.username ?? ""
++                }
++                self.presentModSendBalance(peerId: self.peerId, name: name)
++                return
++            }
++            guard let tonContext = self.context.tonContext else {
+                 return
+             }
+             self.controller?.push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
