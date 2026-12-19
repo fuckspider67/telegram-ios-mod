@@ -1,0 +1,425 @@
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index 3e2f0a39..3408301e 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -72,6 +72,8 @@ private struct ModPublicLook: Codable, Equatable {
+     var rating: Int32?
+     // The check marks next to the name.
+     var badge: ModBadge?
++    // The local Gram balance of the account, in nanograms, so that other users of the mod can see it.
++    var gram: Int64?
+ }
+ 
+ // The marks that stand next to a name: the blue check after it and an icon of a verifying organisation before it.
+@@ -103,9 +105,11 @@ private struct ModAppearanceState: Codable, Equatable {
+     var music: ModMusic?
+     var rating: Int32?
+     var badge: ModBadge?
++    // Only for another user of the mod: the Gram balance they show.
++    var gram: Int64?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil && self.gram == nil
+     }
+ }
+ 
+@@ -312,6 +316,26 @@ final class ModAppearance {
+         self.invalidateBadge(peerId: peerId)
+     }
+ 
++    // The local Gram balance of this account, when the mod is on and a balance was set.
++    static func ownGram(peerId: PeerId) -> Int64? {
++        guard ModLicense.shared.isActive, let value = UserDefaults.standard.object(forKey: "localBalance.ton.\(peerId.toInt64())") as? NSNumber else {
++            return nil
++        }
++        return value.int64Value
++    }
++
++    // The Gram balance another user of the mod shows.
++    static func sharedGram(peerId: PeerId) -> Int64? {
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.gram
++    }
++
+     static func rating(peerId: PeerId) -> Int32? {
+         self.lock.lock()
+         defer {
+@@ -355,7 +379,7 @@ final class ModAppearance {
+         let state = self.state(peerId: peerId)
+         self.lock.unlock()
+ 
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge)
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge, gram: ModAppearance.ownGram(peerId: peerId))
+         if ModSettings.hasLocalPremium(peerId: peerId) {
+             look.premium = true
+         }
+@@ -381,7 +405,7 @@ final class ModAppearance {
+         self.lock.lock()
+         let key = self.sharedKey(peerId: peerId)
+         var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge {
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge && state.gram == look.gram {
+             self.lock.unlock()
+             return
+         }
+@@ -411,6 +435,7 @@ final class ModAppearance {
+         state.music = look.music
+         state.rating = look.rating
+         state.badge = look.badge
++        state.gram = look.gram
+         self.store(state, key: key)
+         self.lock.unlock()
+         self.invalidateBadge(peerId: peerId)
+@@ -599,4 +624,40 @@ public extension ModSettings {
+         }
+         |> ignoreValues
+     }
++
++    private static func shownBalanceKey(_ peerId: EnginePeer.Id) -> String {
++        return "modPeerBalance.\(peerId.toInt64())"
++    }
++
++    private static func cardDarkKey(_ peerId: EnginePeer.Id) -> String {
++        return "modPeerCardDark.\(peerId.toInt64())"
++    }
++
++    /// The Gram balance shown on a user's profile, in nanograms: the one set on this device, or the one another user
++    /// of the mod shows. Telegram does not give out the balance of other people, so without either there is none.
++    static func shownBalance(peerId: EnginePeer.Id) -> Int64? {
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        if let value = UserDefaults.standard.object(forKey: self.shownBalanceKey(peerId)) as? NSNumber {
++            return value.int64Value
++        }
++        return ModAppearance.sharedGram(peerId: peerId)
++    }
++
++    /// Whether the card of a user's balance is the dark one, with the pattern, and not the blue one.
++    static func isBalanceCardDark(peerId: EnginePeer.Id) -> Bool {
++        return UserDefaults.standard.bool(forKey: self.cardDarkKey(peerId))
++    }
++
++    /// Sets the Gram balance shown on a user's profile on this device; nil takes it away.
++    static func setShownBalance(peerId: EnginePeer.Id, nanograms: Int64?, dark: Bool) {
++        if let nanograms {
++            UserDefaults.standard.set(NSNumber(value: max(0, min(nanograms, 1_000_000_000_000_000_000))), forKey: self.shownBalanceKey(peerId))
++            UserDefaults.standard.set(dark, forKey: self.cardDarkKey(peerId))
++        } else {
++            UserDefaults.standard.removeObject(forKey: self.shownBalanceKey(peerId))
++            UserDefaults.standard.removeObject(forKey: self.cardDarkKey(peerId))
++        }
++    }
+ }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift
+new file mode 100644
+index 00000000..d555c187
+--- /dev/null
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift
+@@ -0,0 +1,173 @@
++import Foundation
++import UIKit
++import Display
++
++// The card that opens from the balance capsule of a profile: the Gram the user has, on a card like the one of the
++// newest Telegram, with a button that sends Gram to them. The card is blue, or dark with a pattern.
++
++private func modGramText(_ nanograms: Int64) -> String {
++    let whole = nanograms / 1_000_000_000
++    let fraction = nanograms % 1_000_000_000
++    var wholeText = ""
++    let digits = Array(String(whole))
++    for (index, digit) in digits.enumerated() {
++        if index != 0 && (digits.count - index) % 3 == 0 {
++            wholeText.append(".")
++        }
++        wholeText.append(digit)
++    }
++    // Two digits after the comma, and a third one only when it is not zero, as in "2.436,8".
++    var fractionText = String(format: "%09lld", fraction)
++    fractionText = String(fractionText.prefix(2))
++    while fractionText.hasSuffix("0") {
++        fractionText.removeLast()
++    }
++    return fractionText.isEmpty ? wholeText : "\(wholeText),\(fractionText)"
++}
++
++private func modDollarText(_ nanograms: Int64) -> String {
++    // The price of one Gram, about the same as the app shows.
++    let cents = Int64((Double(nanograms) / 1_000_000_000.0 * 0.758 * 100.0).rounded())
++    let whole = cents / 100
++    var wholeText = ""
++    let digits = Array(String(whole))
++    for (index, digit) in digits.enumerated() {
++        if index != 0 && (digits.count - index) % 3 == 0 {
++            wholeText.append(".")
++        }
++        wholeText.append(digit)
++    }
++    return "$\(wholeText),\(String(format: "%02lld", cents % 100))"
++}
++
++final class ModBalanceCardController: UIViewController {
++    private let name: String
++    private let nanograms: Int64
++    private let dark: Bool
++    private let send: () -> Void
++
++    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
++    private let titleLabel = UILabel()
++    private let cardView = UIView()
++    private let gradientLayer = CAGradientLayer()
++    private let amountLabel = UILabel()
++    private let dollarLabel = UILabel()
++    private let nameLabel = UILabel()
++    private let codeView = UIView()
++    private let codeIcon = UIImageView()
++    private let sendButton = UIButton(type: .custom)
++
++    init(name: String, nanograms: Int64, dark: Bool, send: @escaping () -> Void) {
++        self.name = name
++        self.nanograms = nanograms
++        self.dark = dark
++        self.send = send
++        super.init(nibName: nil, bundle: nil)
++        self.modalPresentationStyle = .overFullScreen
++        self.modalTransitionStyle = .crossDissolve
++    }
++
++    required init?(coder: NSCoder) {
++        preconditionFailure()
++    }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++
++        self.view.backgroundColor = .clear
++        self.view.addSubview(self.blurView)
++        self.blurView.contentView.backgroundColor = UIColor(white: 0.0, alpha: 0.25)
++        self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.closePressed)))
++
++        let amountText = modGramText(self.nanograms)
++        self.titleLabel.text = "У \(self.name) \(amountText) GRAM в блокчейне TON."
++        self.titleLabel.font = UIFont.systemFont(ofSize: 22.0, weight: .bold)
++        self.titleLabel.textColor = UIColor(white: 1.0, alpha: 0.9)
++        self.titleLabel.textAlignment = .center
++        self.titleLabel.numberOfLines = 0
++        self.view.addSubview(self.titleLabel)
++
++        self.cardView.layer.cornerRadius = 22.0
++        self.cardView.clipsToBounds = true
++        if self.dark {
++            self.gradientLayer.colors = [UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1.0).cgColor, UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0).cgColor]
++        } else {
++            self.gradientLayer.colors = [UIColor(red: 0.20, green: 0.62, blue: 1.0, alpha: 1.0).cgColor, UIColor(red: 0.04, green: 0.42, blue: 0.97, alpha: 1.0).cgColor]
++        }
++        self.gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
++        self.gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
++        self.cardView.layer.addSublayer(self.gradientLayer)
++        self.view.addSubview(self.cardView)
++
++        let amountString = NSMutableAttributedString()
++        amountString.append(NSAttributedString(string: "💎 ", attributes: [.font: UIFont.systemFont(ofSize: 30.0)]))
++        amountString.append(NSAttributedString(string: amountText, attributes: [.font: UIFont.systemFont(ofSize: 34.0, weight: .heavy), .foregroundColor: UIColor.white]))
++        amountString.append(NSAttributedString(string: " GRAM", attributes: [.font: UIFont.systemFont(ofSize: 34.0, weight: .heavy), .foregroundColor: self.dark ? UIColor(white: 1.0, alpha: 0.6) : UIColor(red: 0.62, green: 0.9, blue: 1.0, alpha: 1.0)]))
++        self.amountLabel.attributedText = amountString
++        self.amountLabel.adjustsFontSizeToFitWidth = true
++        self.amountLabel.minimumScaleFactor = 0.5
++        self.cardView.addSubview(self.amountLabel)
++
++        self.dollarLabel.text = modDollarText(self.nanograms)
++        self.dollarLabel.font = UIFont.systemFont(ofSize: 19.0, weight: .semibold)
++        self.dollarLabel.textColor = UIColor(white: 1.0, alpha: 0.6)
++        self.cardView.addSubview(self.dollarLabel)
++
++        self.nameLabel.text = self.name.uppercased()
++        self.nameLabel.font = UIFont.systemFont(ofSize: 20.0, weight: .heavy)
++        self.nameLabel.textColor = .white
++        self.cardView.addSubview(self.nameLabel)
++
++        self.codeView.backgroundColor = UIColor(white: 1.0, alpha: 0.85)
++        self.codeView.layer.cornerRadius = 9.0
++        self.cardView.addSubview(self.codeView)
++        self.codeIcon.image = UIImage(systemName: "qrcode")
++        self.codeIcon.tintColor = UIColor(white: 0.25, alpha: 1.0)
++        self.codeIcon.contentMode = .scaleAspectFit
++        self.codeView.addSubview(self.codeIcon)
++
++        self.sendButton.setTitle("Отправить деньги", for: .normal)
++        self.sendButton.titleLabel?.font = UIFont.systemFont(ofSize: 20.0, weight: .semibold)
++        self.sendButton.setTitleColor(.white, for: .normal)
++        self.sendButton.backgroundColor = self.dark ? UIColor(white: 0.12, alpha: 1.0) : UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 1.0)
++        self.sendButton.layer.cornerRadius = 28.0
++        self.sendButton.addTarget(self, action: #selector(self.sendPressed), for: .touchUpInside)
++        self.view.addSubview(self.sendButton)
++    }
++
++    override func viewDidLayoutSubviews() {
++        super.viewDidLayoutSubviews()
++
++        let bounds = self.view.bounds
++        let safe = self.view.safeAreaInsets
++        self.blurView.frame = bounds
++
++        let titleWidth = bounds.width - 60.0
++        let titleHeight = ceil(self.titleLabel.sizeThatFits(CGSize(width: titleWidth, height: CGFloat.greatestFiniteMagnitude)).height)
++        self.titleLabel.frame = CGRect(x: 30.0, y: safe.top + 70.0, width: titleWidth, height: titleHeight)
++
++        let cardWidth = bounds.width - 44.0
++        let cardHeight = floor(cardWidth / 1.68)
++        self.cardView.frame = CGRect(x: 22.0, y: floor((bounds.height - cardHeight) / 2.0), width: cardWidth, height: cardHeight)
++        self.gradientLayer.frame = self.cardView.bounds
++
++        self.amountLabel.frame = CGRect(x: 22.0, y: floor(cardHeight * 0.40), width: cardWidth - 120.0, height: 44.0)
++        self.dollarLabel.frame = CGRect(x: 24.0, y: self.amountLabel.frame.maxY + 2.0, width: cardWidth - 120.0, height: 24.0)
++        self.nameLabel.frame = CGRect(x: 24.0, y: cardHeight - 52.0, width: cardWidth - 140.0, height: 26.0)
++        self.codeView.frame = CGRect(x: cardWidth - 92.0, y: floor(cardHeight * 0.42), width: 54.0, height: 42.0)
++        self.codeIcon.frame = self.codeView.bounds.insetBy(dx: 11.0, dy: 8.0)
++
++        self.sendButton.frame = CGRect(x: 22.0, y: bounds.height - max(safe.bottom, 16.0) - 62.0, width: bounds.width - 44.0, height: 56.0)
++    }
++
++    @objc private func closePressed() {
++        self.dismiss(animated: true, completion: nil)
++    }
++
++    @objc private func sendPressed() {
++        let send = self.send
++        self.dismiss(animated: true, completion: {
++            send()
++        })
++    }
++}
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 4030815c..817b06f0 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -606,9 +606,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+         var balanceText: String?
+         if ModLicense.shared.isActive, let peer, peer.id == self.context.account.peerId, let balance = self.context.tonContext?.currentState?.balance {
+             balanceText = formatTonAmountText(balance.value, dateTimeFormat: presentationData.dateTimeFormat)
+-        } else if ModLicense.shared.isActive, let peer, case let .user(user) = peer, user.botInfo == nil, peer.id != self.context.account.peerId, let balance = self.context.tonContext?.currentState?.balance, balance.value >= 100_000_000 {
+-            // On another user's profile the capsule shows the balance of the account itself, from 0.1 Gram, and a tap sends Gram to that user.
+-            balanceText = formatTonAmountText(balance.value, dateTimeFormat: presentationData.dateTimeFormat)
++        } else if ModLicense.shared.isActive, let peer, case let .user(user) = peer, user.botInfo == nil, peer.id != self.context.account.peerId, let gram = ModSettings.shownBalance(peerId: peer.id), gram >= 100_000_000 {
++            // Another user's Gram, from 0.1: what was set on this device or what a user of the mod shows. A tap opens the card.
++            balanceText = formatTonAmountText(gram, dateTimeFormat: presentationData.dateTimeFormat)
+         }
+         let isModMusic = ModLicense.shared.isActive && (currentSavedMusic != nil || modMusic != nil || balanceText != nil)
+         let musicHeight: CGFloat = isModMusic ? 44.0 : (hasBackground || self.isAvatarExpanded ? 24.0 : 16.0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index db2a0902..e92e74fd 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -2524,7 +2524,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+         }
+ 
+         // The Gram balance capsule of the mod's profile header follows the local balance.
+-        if peerId == context.account.peerId || peerId.namespace == Namespaces.Peer.CloudUser, let tonContext = context.tonContext {
++        if peerId == context.account.peerId, let tonContext = context.tonContext {
+             tonContext.load(force: false)
+             self.modBalanceDisposable = (tonContext.state
+             |> map { $0?.balance }
+@@ -2542,7 +2542,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+                 if case let .user(user) = self.data?.peer {
+                     name = user.firstName ?? user.username ?? ""
+                 }
+-                self.presentModSendBalance(peerId: self.peerId, name: name)
++                self.presentModBalanceCard(peerId: self.peerId, name: name)
+                 return
+             }
+             guard let tonContext = self.context.tonContext else {
+@@ -4517,7 +4517,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+         self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: peer.id, navigateDisposable: self.resolveUrlDisposable, controller: controller, action: action, itemLink: item)
+     }
+     
+-    private func requestLayout(animated: Bool = false) {
++    func requestLayout(animated: Bool = false) {
+         self.headerNode.requestUpdateLayout?(animated)
+     }
+     
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+index e020431a..06853570 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+@@ -568,6 +568,13 @@ extension PeerInfoScreenNode {
+                     if ModLicense.shared.isActive && user.botInfo == nil && user.id != strongSelf.context.account.peerId {
+                         let modPeerId = user.id
+                         let modPeerName = user.firstName ?? user.username ?? ""
++                        items.append(.action(ContextMenuActionItem(text: "Баланс Gram на плашке (мод)", icon: { theme in
++                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
++                        }, action: { [weak self] _, f in
++                            f(.dismissWithoutContent)
++                            
++                            self?.presentModSetBalance(peerId: modPeerId, name: modPeerName)
++                        })))
+                         items.append(.action(ContextMenuActionItem(text: "Отправить Gram / ⭐ (мод)", icon: { theme in
+                             generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
+                         }, action: { [weak self] _, f in
+@@ -1394,4 +1401,59 @@ extension PeerInfoScreenNode {
+         }))
+         presented.present(alert, animated: true, completion: nil)
+     }
++    
++    // The topmost view controller to show an alert or the card over.
++    private func modTopViewController() -> UIViewController? {
++        guard let rootViewController = self.view.window?.rootViewController else {
++            return nil
++        }
++        var top: UIViewController = rootViewController
++        while let next = top.presentedViewController {
++            top = next
++        }
++        return top
++    }
++    
++    // Opens the card with the Gram of a user, like the newest Telegram has. A button sends Gram to them.
++    func presentModBalanceCard(peerId: EnginePeer.Id, name: String) {
++        guard let nanograms = ModSettings.shownBalance(peerId: peerId), let top = self.modTopViewController() else {
++            return
++        }
++        let card = ModBalanceCardController(name: name, nanograms: nanograms, dark: ModSettings.isBalanceCardDark(peerId: peerId), send: { [weak self] in
++            self?.presentModSendBalance(peerId: peerId, name: name)
++        })
++        top.present(card, animated: true, completion: nil)
++    }
++    
++    // Sets the Gram shown on the capsule of a user's profile, only on this device.
++    func presentModSetBalance(peerId: EnginePeer.Id, name: String) {
++        guard let top = self.modTopViewController() else {
++            return
++        }
++        let alert = UIAlertController(title: "Баланс Gram: \(name)", message: "Сколько Gram показывать на плашке «Баланс» в профиле этого человека. Нужно от 0.1. Видно только тебе. Выбери вид карточки, которая откроется по нажатию.", preferredStyle: .alert)
++        alert.addTextField { textField in
++            textField.placeholder = "Например 2436,8"
++            textField.keyboardType = .decimalPad
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        let apply: (Bool) -> Void = { [weak self, weak alert] dark in
++            let text = (alert?.textFields?.first?.text ?? "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
++            guard let value = Double(text), value >= 0.1, value <= 1_000_000_000.0 else {
++                return
++            }
++            ModSettings.setShownBalance(peerId: peerId, nanograms: Int64((value * 1_000_000_000.0).rounded()), dark: dark)
++            self?.requestLayout(animated: false)
++        }
++        alert.addAction(UIAlertAction(title: "Синяя карточка", style: .default, handler: { _ in
++            apply(false)
++        }))
++        alert.addAction(UIAlertAction(title: "Чёрная карточка", style: .default, handler: { _ in
++            apply(true)
++        }))
++        alert.addAction(UIAlertAction(title: "Убрать плашку", style: .destructive, handler: { [weak self] _ in
++            ModSettings.setShownBalance(peerId: peerId, nanograms: nil, dark: false)
++            self?.requestLayout(animated: false)
++        }))
++        top.present(alert, animated: true, completion: nil)
++    }
+ }
