@@ -1,0 +1,296 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift
+index 7e8af3e4..67f51255 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModExtrasController.swift	
+@@ -20,8 +20,10 @@ private final class ModExtrasArguments {
+     let exportDeleted: () -> Void
+     let editRating: () -> Void
+     let sendMoney: () -> Void
++    let addRealMusic: () -> Void
+ 
+-    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void, createGift: @escaping () -> Void, exportDeleted: @escaping () -> Void, editRating: @escaping () -> Void, sendMoney: @escaping () -> Void) {
++    init(toggle: @escaping (ModViewFeature, Bool) -> Void, resetLook: @escaping () -> Void, saveBackup: @escaping () -> Void, restoreBackup: @escaping () -> Void, editUsernames: @escaping () -> Void, editMusic: @escaping () -> Void, createGift: @escaping () -> Void, exportDeleted: @escaping () -> Void, editRating: @escaping () -> Void, sendMoney: @escaping () -> Void, addRealMusic: @escaping () -> Void) {
++        self.addRealMusic = addRealMusic
+         self.editRating = editRating
+         self.sendMoney = sendMoney
+         self.createGift = createGift
+@@ -60,6 +62,7 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+     case usernames(String)
+     case music(String)
+     case rating(String)
++    case realMusic
+     case profileInfo
+     case createGift
+     case sendMoney
+@@ -76,7 +79,7 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ModExtrasSection.view.rawValue
+         case .resetLook, .lookInfo:
+             return ModExtrasSection.look.rawValue
+-        case .usernames, .music, .rating, .profileInfo:
++        case .usernames, .music, .rating, .realMusic, .profileInfo:
+             return ModExtrasSection.profile.rawValue
+         case .createGift, .sendMoney, .exportDeleted, .toolsInfo:
+             return ModExtrasSection.tools.rawValue
+@@ -101,24 +104,26 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return 104
+         case .rating:
+             return 105
+-        case .profileInfo:
++        case .realMusic:
+             return 106
+-        case .createGift:
++        case .profileInfo:
+             return 107
+-        case .sendMoney:
++        case .createGift:
+             return 108
+-        case .exportDeleted:
++        case .sendMoney:
+             return 109
+-        case .toolsInfo:
++        case .exportDeleted:
+             return 110
+-        case .backupHeader:
++        case .toolsInfo:
+             return 111
+-        case .saveBackup:
++        case .backupHeader:
+             return 112
+-        case .restoreBackup:
++        case .saveBackup:
+             return 113
+-        case .backupInfo:
++        case .restoreBackup:
+             return 114
++        case .backupInfo:
++            return 115
+         }
+     }
+ 
+@@ -153,8 +158,12 @@ private enum ModExtrasEntry: ItemListNodeEntry {
+             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Уровень рейтинга", label: label, sectionId: self.section, style: .blocks, action: {
+                 arguments.editRating()
+             })
++        case .realMusic:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Добавить музыку в профиль для всех", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.addRealMusic()
++            })
+         case .profileInfo:
+-            return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы, трек и уровень видны на твоём профиле тебе и другим пользователям мода. Для остальных в Telegram ничего не меняется."), sectionId: self.section)
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Юзернеймы, трек в капсуле и уровень видны на твоём профиле тебе и другим пользователям мода. «Добавить музыку в профиль для всех» берёт любые аудиофайлы с телефона и кладёт их в настоящую музыку профиля: её видят все пользователи Telegram."), sectionId: self.section)
+         case .createGift:
+             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Создать свой NFT", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                 arguments.createGift()
+@@ -201,6 +210,7 @@ private func modExtrasEntries(accountPeerId: EnginePeer.Id) -> [ModExtrasEntry]
+     let music = ModSettings.profileMusic(peerId: accountPeerId)
+     entries.append(.music(music?.title ?? ""))
+     entries.append(.rating(ModSettings.profileRating(peerId: accountPeerId).map({ "\($0)" }) ?? ""))
++    entries.append(.realMusic)
+     entries.append(.profileInfo)
+ 
+     entries.append(.createGift)
+@@ -236,6 +246,7 @@ func modExtrasController(context: AccountContext) -> ViewController {
+ 
+     // The picker keeps only a weak reference to its delegate, so the screen holds it.
+     let pickerDelegate = ModBackupPickerDelegate()
++    let musicPickerDelegate = ModMusicPickerDelegate()
+     var presentAlertImpl: ((String, String) -> Void)?
+     var rootViewControllerImpl: (() -> UIViewController?)?
+ 
+@@ -310,6 +321,10 @@ func modExtrasController(context: AccountContext) -> ViewController {
+         if let rootViewController = rootViewControllerImpl?() {
+             presentModSendMoneyEditor(context: context, rootViewController: rootViewController)
+         }
++    }, addRealMusic: {
++        presentModRealMusicPicker(context: context, delegate: musicPickerDelegate, notify: { title, text in
++            presentAlertImpl?(title, text)
++        })
+     })
+ 
+     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModRealMusic.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModRealMusic.swift
+new file mode 100644
+index 00000000..3508a94e
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModRealMusic.swift	
+@@ -0,0 +1,85 @@
++import Foundation
++import UIKit
++import UniformTypeIdentifiers
++import AVFoundation
++import SwiftSignalKit
++import TelegramCore
++import AccountContext
++
++// Puts any audio files from the phone into the profile music of the account. Unlike the track of the mod's own
++// capsule, this music is saved on Telegram's server, so every user of Telegram sees it.
++
++final class ModMusicPickerDelegate: NSObject, UIDocumentPickerDelegate {
++    var picked: (([URL]) -> Void)?
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        self.picked?(urls)
++    }
++}
++
++private struct ModMusicFile {
++    let data: Data
++    let fileName: String
++    let title: String
++    let performer: String?
++    let duration: Int
++    let mimeType: String
++}
++
++private func readModMusicFile(url: URL) -> ModMusicFile? {
++    guard let data = try? Data(contentsOf: url), !data.isEmpty else {
++        return nil
++    }
++    let fileName = url.lastPathComponent
++    let baseName = url.deletingPathExtension().lastPathComponent
++    var title = baseName
++    var performer: String?
++    if let range = baseName.range(of: " - ") {
++        let left = String(baseName[baseName.startIndex ..< range.lowerBound]).trimmingCharacters(in: .whitespaces)
++        let right = String(baseName[range.upperBound ..< baseName.endIndex]).trimmingCharacters(in: .whitespaces)
++        if !left.isEmpty && !right.isEmpty {
++            performer = left
++            title = right
++        }
++    }
++    var duration = 1
++    if let player = try? AVAudioPlayer(contentsOf: url) {
++        duration = max(1, Int(player.duration.rounded()))
++    }
++    let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "audio/mpeg"
++    return ModMusicFile(data: data, fileName: fileName, title: title, performer: performer, duration: duration, mimeType: mimeType)
++}
++
++func presentModRealMusicPicker(context: AccountContext, delegate: ModMusicPickerDelegate, notify: @escaping (String, String) -> Void) {
++    delegate.picked = { urls in
++        var addedCount = 0
++        func process(_ index: Int) {
++            if index >= urls.count {
++                if addedCount == urls.count {
++                    notify("Музыка", "Готово: \(addedCount) шт. Трек лежит в «Избранном» и в музыке твоего профиля, её видят все пользователи Telegram.")
++                } else if addedCount == 0 {
++                    notify("Музыка", "Не получилось добавить. Проверь интернет и что файл — музыка.")
++                } else {
++                    notify("Музыка", "Добавлено \(addedCount) из \(urls.count). Остальные не получились.")
++                }
++                return
++            }
++            guard let file = readModMusicFile(url: urls[index]) else {
++                process(index + 1)
++                return
++            }
++            let _ = (modAddMusicToProfile(account: context.account, data: file.data, fileName: file.fileName, title: file.title, performer: file.performer, duration: file.duration, mimeType: file.mimeType)
++            |> deliverOnMainQueue).startStandalone(next: { result in
++                if case .added = result {
++                    addedCount += 1
++                }
++                process(index + 1)
++            })
++        }
++        process(0)
++    }
++    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.audio], asCopy: true)
++    picker.allowsMultipleSelection = true
++    picker.delegate = delegate
++    context.sharedContext.applicationBindings.presentNativeController(picker)
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift
+new file mode 100644
+index 00000000..cac34a70
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift
+@@ -0,0 +1,89 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++/// How adding a track to the profile ended.
++public enum ModMusicResult {
++    case added
++    case failed
++}
++
++private struct ModMusicUploadState {
++    var finished: Bool
++    var message: Message?
++}
++
++// Waits until the message with the uploaded track has left the queue, then returns the sent message.
++private func modWaitForUploadedMusic(account: Account, localId: MessageId, fileName: String, size: Int64, attempt: Int) -> Signal<Message?, NoError> {
++    let peerId = account.peerId
++    return account.postbox.transaction { transaction -> ModMusicUploadState in
++        if let local = transaction.getMessage(localId) {
++            if local.flags.contains(.Failed) {
++                return ModMusicUploadState(finished: true, message: nil)
++            }
++            if local.flags.contains(.Unsent) || local.flags.contains(.Sending) {
++                return ModMusicUploadState(finished: false, message: nil)
++            }
++        }
++        guard let index = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud), let message = transaction.getMessage(index.id) else {
++            return ModMusicUploadState(finished: false, message: nil)
++        }
++        for media in message.media {
++            if let file = media as? TelegramMediaFile, file.resource is CloudDocumentMediaResource, file.size == size, file.fileName == fileName {
++                return ModMusicUploadState(finished: true, message: message)
++            }
++        }
++        return ModMusicUploadState(finished: false, message: nil)
++    }
++    |> mapToSignal { state -> Signal<Message?, NoError> in
++        if state.finished {
++            return .single(state.message)
++        }
++        if attempt >= 150 {
++            return .single(nil)
++        }
++        return Signal<Message?, NoError>.complete()
++        |> delay(2.0, queue: Queue.concurrentDefaultQueue())
++        |> then(modWaitForUploadedMusic(account: account, localId: localId, fileName: fileName, size: size, attempt: attempt + 1))
++    }
++}
++
++/// Uploads any audio file to Saved Messages and puts it into the account's profile music, which every user of
++/// Telegram can see. Works the same as the "Add to profile" button of the player.
++public func modAddMusicToProfile(account: Account, data: Data, fileName: String, title: String?, performer: String?, duration: Int, mimeType: String) -> Signal<ModMusicResult, NoError> {
++    let size = Int64(data.count)
++    let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: size)
++    account.postbox.mediaBox.storeResourceData(resource.id, data: data)
++    let file = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: size, attributes: [.FileName(fileName: fileName), .Audio(isVoice: false, duration: max(1, duration), title: title, performer: performer, waveform: nil)], alternativeRepresentations: [])
++    let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
++    return enqueueMessages(account: account, peerId: account.peerId, messages: [message])
++    |> mapToSignal { ids -> Signal<ModMusicResult, NoError> in
++        guard let localId = ids.first, let localId else {
++            return .single(.failed)
++        }
++        return modWaitForUploadedMusic(account: account, localId: localId, fileName: fileName, size: size, attempt: 0)
++        |> mapToSignal { sent -> Signal<ModMusicResult, NoError> in
++            guard let sent else {
++                return .single(.failed)
++            }
++            var sentFile: TelegramMediaFile?
++            for media in sent.media {
++                if let media = media as? TelegramMediaFile {
++                    sentFile = media
++                    break
++                }
++            }
++            guard let sentFile, let reference = AnyMediaReference.message(message: MessageReference(sent), media: sentFile).concrete(TelegramMediaFile.self) else {
++                return .single(.failed)
++            }
++            return _internal_addSavedMusic(account: account, file: reference, afterFile: nil)
++            |> mapToSignal { _ -> Signal<ModMusicResult, AddSavedMusicError> in
++                return .complete()
++            }
++            |> then(Signal<ModMusicResult, AddSavedMusicError>.single(.added))
++            |> `catch` { _ -> Signal<ModMusicResult, NoError> in
++                return .single(.failed)
++            }
++        }
++    }
++}
