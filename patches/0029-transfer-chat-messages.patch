@@ -1,0 +1,39 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift
+index 205659c7..89cacff9 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Payments/ModTransfers.swift
+@@ -110,6 +110,16 @@ enum ModTransfers {
+     }
+ }
+ 
++// The message in the chat that tells about a transfer: the "sent Gram" one of the wallet for Gram, and the gift of
++// Stars for Stars. They are only on this device, the other user of the mod gets his own from the server.
++private func modTransferAction(amount: Int64, ton: Bool) -> TelegramMediaActionType {
++    if ton {
++        return .gramTransfer(amount: amount, peerAddress: "", transactionId: "", comment: nil, commentEncrypted: false)
++    } else {
++        return .giftStars(currency: "USD", amount: amount * 13 / 10, count: amount, cryptoCurrency: nil, cryptoAmount: nil, transactionId: nil)
++    }
++}
++
+ public enum ModSendResult {
+     case sent
+     case notEnough
+@@ -138,6 +148,7 @@ public func modSendBalance(account: Account, peerId: EnginePeer.Id, amount: Int6
+                 let username = transaction.getPeer(accountPeerId)?.addressName
+                 spendLocalBalance(account: account, amount: CurrencyAmount(amount: StarsAmount(value: amount, nanos: 0), currency: ton ? .ton : .stars), kind: ModHistoryRecord.kindSend, gift: nil, peer: peer)
+                 ModTransfers.queue(accountPeerId: accountPeerId, op: ModTransferOp(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), to: "\(peerId.toInt64())", amount: amount, ton: ton, date: Int32(Date().timeIntervalSince1970), username: username))
++                let _ = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, timestamp: Int32(Date().timeIntervalSince1970), action: modTransferAction(amount: amount, ton: ton), incoming: false)
+                 return true
+             }
+             |> deliverOnMainQueue).start(next: { done in
+@@ -169,6 +180,9 @@ func applyModTransfers(_ records: [ModTransferRecord], postbox: Postbox, network
+                 let sender = transaction.getPeer(EnginePeer.Id(from))
+                 // A sender that cannot be found is shown as a top-up.
+                 ModHistory.add(accountPeerId: accountPeerId, amount: StarsAmount(value: record.amount, nanos: 0), ton: record.ton, kind: sender == nil ? ModHistoryRecord.kindTopUp : ModHistoryRecord.kindReceive, gift: nil, peer: sender)
++                if sender != nil {
++                    let _ = addLocalGiftMessage(transaction: transaction, accountPeerId: accountPeerId, peerId: EnginePeer.Id(from), timestamp: Int32(Date().timeIntervalSince1970), action: modTransferAction(amount: record.amount, ton: record.ton), incoming: true)
++                }
+                 let amount = StarsAmount(value: record.amount, nanos: 0)
+                 Queue.mainQueue().async {
+                     let context = record.ton ? stateManager.tonContext : stateManager.starsContext
