@@ -1,0 +1,18 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift
+index 72fa4ade..5795ef32 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ModRealMusic.swift
+@@ -76,11 +76,9 @@ public func modAddMusicToProfile(account: Account, data: Data, fileName: String,
+             guard let sentFile, let reference = AnyMediaReference.message(message: MessageReference(sent), media: sentFile).concrete(TelegramMediaFile.self) else {
+                 return .single(.failed)
+             }
+-            let added: Signal<ModMusicResult, AddSavedMusicError> = _internal_addSavedMusic(account: account, file: reference, afterFile: nil)
+-            |> mapToSignal { _ in
+-                return .complete()
++            return _internal_addSavedMusic(account: account, file: reference, afterFile: nil)
++            |> map { _ -> ModMusicResult in
+             }
+-            return added
+             |> then(Signal<ModMusicResult, AddSavedMusicError>.single(.added))
+             |> `catch` { _ -> Signal<ModMusicResult, NoError> in
+                 return .single(.failed)
