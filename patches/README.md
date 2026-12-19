@@ -22,3 +22,4 @@ Patches (`*.patch`) applied to the upstream source in file name order.
 - 0020-avatar-gifts-toggle: switch "Подарки вокруг аватара" in Privacy and Security (on by default) for the pinned collectibles floating around a profile's avatar; the cover lays out again when gifts that are already known arrive during the first layout
 - 0021: history of Stars/Gram operations, fake NFT usernames, profile music capsule, up to 5 accounts
 - 0022: export of deleted messages to one text file, build your own NFT (gift, model, pattern, backdrop, number)
+- 0023: новый вид профиля - капсулы «трек» и «Баланс» в один ряд, пузыри вокруг подарков у аватара

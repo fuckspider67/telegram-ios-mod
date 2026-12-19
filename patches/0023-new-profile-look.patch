@@ -1,0 +1,361 @@
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
+index 5b443b73..65e4423d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift
+@@ -479,8 +479,35 @@ private final class StarsEffectLayer: SimpleLayer {
+     }
+ }
+ 
++/// A soap bubble drawn around a pinned gift in the mod, as in the newest Telegram: a thin rim, a faint tint and a highlight.
++private var bubbleImage: UIImage? = {
++    return generateImage(CGSize(width: 64.0, height: 64.0), rotatedContext: { size, context in
++        context.clear(CGRect(origin: .zero, size: size))
++        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
++
++        var locations: [CGFloat] = [0.0, 0.7, 1.0]
++        let colors: [CGColor] = [UIColor(white: 1.0, alpha: 0.02).cgColor, UIColor(white: 1.0, alpha: 0.07).cgColor, UIColor(white: 1.0, alpha: 0.22).cgColor]
++        let colorSpace = CGColorSpaceCreateDeviceRGB()
++        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: &locations) {
++            context.saveGState()
++            context.addEllipse(in: bounds)
++            context.clip()
++            context.drawRadialGradient(gradient, startCenter: CGPoint(x: size.width / 2.0, y: size.height / 2.0), startRadius: 0.0, endCenter: CGPoint(x: size.width / 2.0, y: size.height / 2.0), endRadius: bounds.width / 2.0, options: [])
++            context.restoreGState()
++        }
++
++        context.setStrokeColor(UIColor(white: 1.0, alpha: 0.35).cgColor)
++        context.setLineWidth(1.5)
++        context.strokeEllipse(in: bounds)
++
++        context.setFillColor(UIColor(white: 1.0, alpha: 0.5).cgColor)
++        context.fillEllipse(in: CGRect(x: size.width * 0.2, y: size.height * 0.14, width: size.width * 0.2, height: size.height * 0.1))
++    })
++}()
++
+ private class GiftIconLayer: SimpleLayer {
+     private let context: AccountContext
++    let bubbleLayer = SimpleLayer()
+     let gift: ProfileGiftsContext.State.StarGift
+     private let size: CGSize
+     var glowing: Bool {
+@@ -566,12 +593,16 @@ private class GiftIconLayer: SimpleLayer {
+         let starsFrame = CGSize(width: side, height: side).centered(in: CGRect(origin: .zero, size: size))
+         self.starsLayer.frame = starsFrame
+         self.starsLayer.update(color: glowing ? .white : color, size: starsFrame.size)
+-        
++
++        if ModLicense.shared.isActive {
++            self.bubbleLayer.contents = bubbleImage?.cgImage
++            self.addSublayer(self.bubbleLayer)
++        }
+         self.addSublayer(self.shadowLayer)
+         self.addSublayer(self.starsLayer)
+         self.addSublayer(self.animationLayer)
+     }
+-    
++
+     init(
+         context: AccountContext,
+         gift: ProfileGiftsContext.State.StarGift,
+@@ -627,17 +658,22 @@ private class GiftIconLayer: SimpleLayer {
+         let starsFrame = CGSize(width: side, height: side).centered(in: CGRect(origin: .zero, size: size))
+         self.starsLayer.frame = starsFrame
+         self.starsLayer.update(color: glowing ? .white : color, size: starsFrame.size)
+-        
++
++        if ModLicense.shared.isActive {
++            self.bubbleLayer.contents = bubbleImage?.cgImage
++            self.addSublayer(self.bubbleLayer)
++        }
+         self.addSublayer(self.shadowLayer)
+         self.addSublayer(self.starsLayer)
+         self.addSublayer(self.animationLayer)
+     }
+-    
++
+     required init?(coder: NSCoder) {
+         preconditionFailure()
+     }
+-    
++
+     override func layoutSublayers() {
++        self.bubbleLayer.frame = CGRect(origin: .zero, size: self.bounds.size).insetBy(dx: -11.0, dy: -11.0)
+         self.shadowLayer.frame = CGRect(origin: .zero, size: self.bounds.size).insetBy(dx: -8.0, dy: -8.0)
+         self.animationLayer.bounds = CGRect(origin: .zero, size: self.bounds.size)
+         self.animationLayer.position = CGPoint(x: self.bounds.width / 2.0, y: self.bounds.height / 2.0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index 8de7fd3a..2ab056f3 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -163,6 +163,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+     
+     var musicBackground: UIView?
+     var music: ComponentView<Empty>?
++    var balancePill: ComponentView<Empty>?
++    var displayBalance: (() -> Void)?
+     
+     var performButtonAction: ((PeerInfoHeaderButtonKey, PeerInfoHeaderButtonNode?, ContextGesture?) -> Void)?
+     var requestAvatarExpansion: ((Bool, [AvatarGalleryEntry], AvatarGalleryEntry?, (ASDisplayNode, CGRect, () -> (UIView?, UIView?))?) -> Void)?
+@@ -600,8 +602,13 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+         if currentSavedMusic == nil, ModLicense.shared.isActive, let peer {
+             modMusic = ModSettings.profileMusic(peerId: peer.id)
+         }
+-        let isModMusic = modMusic != nil
+-        let musicHeight: CGFloat = isModMusic ? 34.0 : (hasBackground || self.isAvatarExpanded ? 24.0 : 16.0)
++        // In the mod the track and the balance are two capsules in one row, as in the newest Telegram.
++        var balanceText: String?
++        if ModLicense.shared.isActive, let peer, peer.id == self.context.account.peerId, let balance = self.context.tonContext?.currentState?.balance {
++            balanceText = formatTonAmountText(balance.value, dateTimeFormat: presentationData.dateTimeFormat)
++        }
++        let isModMusic = ModLicense.shared.isActive && (currentSavedMusic != nil || modMusic != nil || balanceText != nil)
++        let musicHeight: CGFloat = isModMusic ? 44.0 : (hasBackground || self.isAvatarExpanded ? 24.0 : 16.0)
+         let bottomInset: CGFloat = currentSavedMusic != nil || isModMusic ? musicHeight : 0.0
+         
+         let isLandscape = containerInset > 16.0
+@@ -2639,7 +2646,170 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             }
+         }
+         
+-        if currentSavedMusic != nil || isModMusic {
++        if isModMusic {
++            if let musicBackground = self.musicBackground {
++                self.musicBackground = nil
++                musicBackground.removeFromSuperview()
++            }
++            let isOverlay = self.isAvatarExpanded || hasBackground
++            let pillTextColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
++            let pillBackground = AnyComponent(RoundedRectangle(
++                color: isOverlay ? UIColor.white.withAlphaComponent(0.2) : presentationData.theme.list.itemAccentColor.withMultipliedAlpha(0.12),
++                cornerRadius: nil
++            ))
++            let bandWidth = backgroundFrame.width - stripLeft - stripRight
++            let pillHeight: CGFloat = 32.0
++            let gap: CGFloat = 8.0
++            let rowWidth = bandWidth - 32.0
++
++            var musicLabel: String?
++            if let currentSavedMusic {
++                var artistName: String?
++                var trackName: String?
++                for attribute in currentSavedMusic.attributes {
++                    if case let .Audio(_, _, title, performer, _) = attribute {
++                        artistName = performer
++                        trackName = title
++                        break
++                    }
++                }
++                if trackName == nil {
++                    trackName = currentSavedMusic.fileName ?? presentationData.strings.MediaPlayer_UnknownTrack
++                }
++                if let artistName, !artistName.isEmpty, let trackName {
++                    musicLabel = "\(artistName) — \(trackName)"
++                } else {
++                    musicLabel = trackName
++                }
++            } else if let modMusic {
++                musicLabel = modMusic.artist.isEmpty ? modMusic.title : "\(modMusic.artist) — \(modMusic.title)"
++            }
++
++            let hasMusicPill = musicLabel != nil
++            let hasBalancePill = balanceText != nil
++            var musicWidth: CGFloat = 0.0
++            var balanceWidth: CGFloat = 0.0
++            if hasMusicPill && hasBalancePill {
++                musicWidth = floor((rowWidth - gap) * 0.56)
++                balanceWidth = rowWidth - gap - musicWidth
++            } else if hasMusicPill {
++                musicWidth = min(rowWidth, 280.0)
++            } else {
++                balanceWidth = min(rowWidth, 220.0)
++            }
++            let totalWidth = musicWidth + balanceWidth + (hasMusicPill && hasBalancePill ? gap : 0.0)
++            var originX = stripLeft + floor((bandWidth - totalWidth) / 2.0)
++            let originY = (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight + floor((musicHeight - pillHeight) / 2.0)
++
++            let placePill: (ComponentView<Empty>, CGRect) -> Void = { pill, frame in
++                guard let pillView = pill.view else {
++                    return
++                }
++                if pillView.superview == nil {
++                    self.regularContentNode.view.addSubview(pillView)
++                    if transition.isAnimated {
++                        pillView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
++                    }
++                }
++                if additive {
++                    transition.updateFrameAdditiveToCenter(view: pillView, frame: frame)
++                } else {
++                    transition.updateFrame(view: pillView, frame: frame)
++                }
++                if let _ = self.navigationTransition {
++                    transition.updateAlpha(layer: pillView.layer, alpha: 1.0 - transitionFraction)
++                } else {
++                    ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: pillView.layer, alpha: backgroundBannerAlpha)
++                }
++            }
++
++            if let musicLabel {
++                let music = self.music ?? {
++                    let componentView = ComponentView<Empty>()
++                    self.music = componentView
++                    return componentView
++                }()
++                let isSavedMusic = currentSavedMusic != nil
++                let _ = music.update(
++                    transition: .immediate,
++                    component: AnyComponent(
++                        PlainButtonComponent(
++                            content: AnyComponent(
++                                HStack([
++                                    AnyComponentWithIdentity(
++                                        id: "icon",
++                                        component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: pillTextColor))
++                                    ),
++                                    AnyComponentWithIdentity(
++                                        id: "label",
++                                        component: AnyComponent(MarqueeComponent(attributedText: NSAttributedString(string: musicLabel, font: Font.semibold(13.0), textColor: pillTextColor), maxWidth: max(20.0, musicWidth - 48.0)))
++                                    )
++                                ], spacing: 5.0)
++                            ),
++                            background: pillBackground,
++                            minSize: CGSize(width: musicWidth, height: pillHeight),
++                            contentInsets: UIEdgeInsets(top: 0.0, left: 11.0, bottom: 0.0, right: 11.0),
++                            action: { [weak self] in
++                                if isSavedMusic {
++                                    self?.displaySavedMusic?()
++                                }
++                            },
++                            animateScale: false
++                        )
++                    ),
++                    environment: {},
++                    containerSize: CGSize(width: musicWidth, height: pillHeight)
++                )
++                placePill(music, CGRect(origin: CGPoint(x: originX, y: originY), size: CGSize(width: musicWidth, height: pillHeight)))
++                originX += musicWidth + gap
++            } else if let music = self.music {
++                self.music = nil
++                music.view?.removeFromSuperview()
++            }
++
++            if let balanceText {
++                let balance = self.balancePill ?? {
++                    let componentView = ComponentView<Empty>()
++                    self.balancePill = componentView
++                    return componentView
++                }()
++                let balanceString = NSMutableAttributedString()
++                balanceString.append(NSAttributedString(string: "Баланс: ", font: Font.regular(13.0), textColor: pillTextColor.withAlphaComponent(0.8)))
++                balanceString.append(NSAttributedString(string: balanceText, font: Font.semibold(13.0), textColor: pillTextColor))
++                let _ = balance.update(
++                    transition: .immediate,
++                    component: AnyComponent(
++                        PlainButtonComponent(
++                            content: AnyComponent(
++                                HStack([
++                                    AnyComponentWithIdentity(
++                                        id: "label",
++                                        component: AnyComponent(MultilineTextComponent(text: .plain(balanceString), maximumNumberOfLines: 1))
++                                    ),
++                                    AnyComponentWithIdentity(
++                                        id: "arrow",
++                                        component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: pillTextColor.withAlphaComponent(0.8)))
++                                    )
++                                ], spacing: 4.0)
++                            ),
++                            background: pillBackground,
++                            minSize: CGSize(width: balanceWidth, height: pillHeight),
++                            contentInsets: UIEdgeInsets(top: 0.0, left: 11.0, bottom: 0.0, right: 11.0),
++                            action: { [weak self] in
++                                self?.displayBalance?()
++                            },
++                            animateScale: false
++                        )
++                    ),
++                    environment: {},
++                    containerSize: CGSize(width: balanceWidth, height: pillHeight)
++                )
++                placePill(balance, CGRect(origin: CGPoint(x: originX, y: originY), size: CGSize(width: balanceWidth, height: pillHeight)))
++            } else if let balance = self.balancePill {
++                self.balancePill = nil
++                balance.view?.removeFromSuperview()
++            }
++        } else if currentSavedMusic != nil {
+             var musicTransition = transition
+             var artist = presentationData.strings.MediaPlayer_UnknownArtist
+             var track: String?
+@@ -2820,6 +2990,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+                     music.view?.removeFromSuperview()
+                 }
+             }
++            if let balance = self.balancePill {
++                self.balancePill = nil
++                balance.view?.removeFromSuperview()
++            }
+         }
+         
+         if isFirstTime {
+@@ -2842,6 +3016,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+         if let musicView = self.music?.view, musicView.frame.contains(point) {
+             result = true
+         }
++        if let balanceView = self.balancePill?.view, balanceView.frame.contains(point) {
++            result = true
++        }
+         return result
+     }
+     
+@@ -2928,6 +3105,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             return giftsCoverView
+         }
+         
++        if let balanceView = self.balancePill?.view, let result = balanceView.hitTest(self.view.convert(point, to: balanceView), with: event) {
++            return result
++        }
+         if let musicView = self.music?.view, let result = musicView.hitTest(self.view.convert(point, to: musicView), with: event) {
+             return result
+         }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 05f14958..c06c8d6d 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -292,6 +292,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+     var canDeleteReaction = false
+     var dataDisposable: Disposable?
+     private var modSharedNumberDisposable: Disposable?
++    private var modBalanceDisposable: Disposable?
+ 
+     let activeActionDisposable = MetaDisposable()
+     let logoutConfirmationDisposable = MetaDisposable()
+@@ -2522,6 +2523,23 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+             })
+         }
+ 
++        // The Gram balance capsule of the mod's profile header follows the local balance.
++        if peerId == context.account.peerId, let tonContext = context.tonContext {
++            tonContext.load(force: false)
++            self.modBalanceDisposable = (tonContext.state
++            |> map { $0?.balance }
++            |> distinctUntilChanged
++            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
++                self?.requestLayout(animated: false)
++            })
++        }
++        self.headerNode.displayBalance = { [weak self] in
++            guard let self, let tonContext = self.context.tonContext else {
++                return
++            }
++            self.controller?.push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
++        }
++
+         if peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudUser {
+             self.storiesReady.set(false)
+             let expiringStoryList = PeerExpiringStoryListContext(account: context.account, peerId: peerId)
+@@ -2601,6 +2619,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+     deinit {
+         self.dataDisposable?.dispose()
+         self.modSharedNumberDisposable?.dispose()
++        self.modBalanceDisposable?.dispose()
+         self.hiddenMediaDisposable?.dispose()
+         self.activeActionDisposable.dispose()
+         self.logoutConfirmationDisposable.dispose()
