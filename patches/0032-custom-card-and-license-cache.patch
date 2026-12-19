@@ -1,0 +1,792 @@
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/ModCardController.swift b/submodules/SettingsUI/Sources/Privacy and Security/ModCardController.swift
+new file mode 100644
+index 00000000..10ee9468
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/Privacy and Security/ModCardController.swift	
+@@ -0,0 +1,221 @@
++import Foundation
++import UIKit
++import Display
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import ItemListUI
++import PresentationDataUtils
++import AccountContext
++
++// How the card of the Gram balance looks: the colours, the pattern and the collectible gifts on it. It opens from
++// the balance capsule of the profile. Other users of the mod see the same card on this account's profile.
++
++private struct ModCardColors {
++    let name: String
++    let first: UInt32
++    let second: UInt32
++}
++
++private let modCardColors: [ModCardColors] = [
++    ModCardColors(name: "Синяя", first: 0x3AA0FF, second: 0x0B6CF8),
++    ModCardColors(name: "Чёрная", first: 0x2C2C2E, second: 0x0B0B0C),
++    ModCardColors(name: "Красная", first: 0xFF5A5F, second: 0xB3123A),
++    ModCardColors(name: "Зелёная", first: 0x34C759, second: 0x0B7A38),
++    ModCardColors(name: "Фиолетовая", first: 0xAF52DE, second: 0x4B2BC9),
++    ModCardColors(name: "Золотая", first: 0xF7C948, second: 0xB86E0A),
++    ModCardColors(name: "Розовая", first: 0xFF6FB5, second: 0xC22A78),
++    ModCardColors(name: "Бирюзовая", first: 0x2ED3C6, second: 0x0A6F96)
++]
++
++private let modCardPatterns: [String] = ["Без узора", "Звёзды ✦", "Точки ●", "Ромбы ◆", "Сердца ♥", "Полоски", "Алмазы 💎"]
++
++private let defaultModCard = ModCardStyle(first: 0x3AA0FF, second: 0x0B6CF8, pattern: 1, gifts: false)
++
++private final class ModCardArguments {
++    let chooseColors: () -> Void
++    let choosePattern: () -> Void
++    let toggleGifts: (Bool) -> Void
++    let reset: () -> Void
++
++    init(chooseColors: @escaping () -> Void, choosePattern: @escaping () -> Void, toggleGifts: @escaping (Bool) -> Void, reset: @escaping () -> Void) {
++        self.chooseColors = chooseColors
++        self.choosePattern = choosePattern
++        self.toggleGifts = toggleGifts
++        self.reset = reset
++    }
++}
++
++private enum ModCardEntry: ItemListNodeEntry {
++    case colors(String)
++    case pattern(String)
++    case gifts(Bool)
++    case reset
++    case info
++
++    var section: ItemListSectionId {
++        return 0
++    }
++
++    var stableId: Int32 {
++        switch self {
++        case .colors:
++            return 0
++        case .pattern:
++            return 1
++        case .gifts:
++            return 2
++        case .reset:
++            return 3
++        case .info:
++            return 4
++        }
++    }
++
++    static func <(lhs: ModCardEntry, rhs: ModCardEntry) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! ModCardArguments
++        switch self {
++        case let .colors(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Цвета карточки", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.chooseColors()
++            })
++        case let .pattern(label):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Узор", label: label, sectionId: self.section, style: .blocks, action: {
++                arguments.choosePattern()
++            })
++        case let .gifts(value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "NFT на карточке", value: value, sectionId: self.section, style: .blocks, updated: { value in
++                arguments.toggleGifts(value)
++            })
++        case .reset:
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Вернуть обычную карточку", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
++                arguments.reset()
++            })
++        case .info:
++            return ItemListTextItem(presentationData: presentationData, text: .plain("Карточка открывается, когда нажать на плашку «Баланс» в профиле. Свою карточку ты видишь на своём профиле, а друзья с модом видят её на твоём. «NFT на карточке» ставит на карточку закреплённые подарки профиля, до трёх штук. Чтобы увидеть результат, открой свой профиль и нажми на плашку «Баланс»."), sectionId: self.section)
++        }
++    }
++}
++
++private func modCardEntries(accountPeerId: EnginePeer.Id) -> [ModCardEntry] {
++    let card = ModSettings.profileCard(peerId: accountPeerId)
++    var colorLabel = "Обычная"
++    var patternLabel = "Звёзды ✦"
++    if let card {
++        colorLabel = modCardColors.first(where: { $0.first == card.first && $0.second == card.second })?.name ?? "Свои"
++        patternLabel = modCardPatterns.indices.contains(Int(card.pattern)) ? modCardPatterns[Int(card.pattern)] : "Без узора"
++    }
++    return [
++        .colors(colorLabel),
++        .pattern(patternLabel),
++        .gifts(card?.gifts ?? false),
++        .reset,
++        .info
++    ]
++}
++
++func modCardController(context: AccountContext) -> ViewController {
++    let revision = ValuePromise<Int>(0)
++    var revisionValue = 0
++    let refresh: () -> Void = {
++        revisionValue += 1
++        revision.set(revisionValue)
++    }
++    var rootViewControllerImpl: (() -> UIViewController?)?
++
++    let save: (ModCardStyle?) -> Void = { card in
++        let _ = (ModSettings.setOwnCard(account: context.account, card: card)
++        |> deliverOnMainQueue).startStandalone(completed: {
++            refresh()
++        })
++    }
++    let current: () -> ModCardStyle = {
++        return ModSettings.profileCard(peerId: context.account.peerId) ?? defaultModCard
++    }
++
++    let arguments = ModCardArguments(chooseColors: {
++        guard let rootViewController = rootViewControllerImpl?() else {
++            return
++        }
++        let alert = UIAlertController(title: "Цвета карточки", message: "Выбери цвет или задай свои.", preferredStyle: .alert)
++        for colors in modCardColors {
++            alert.addAction(UIAlertAction(title: colors.name, style: .default, handler: { _ in
++                var card = current()
++                card.first = colors.first
++                card.second = colors.second
++                save(card)
++            }))
++        }
++        alert.addAction(UIAlertAction(title: "Свои цвета…", style: .default, handler: { [weak rootViewController] _ in
++            let input = UIAlertController(title: "Свои цвета", message: "Два цвета для плавного перехода, в виде RRGGBB. Например 3AA0FF и 0B6CF8.", preferredStyle: .alert)
++            input.addTextField { textField in
++                textField.placeholder = "Верхний, например 3AA0FF"
++                textField.autocapitalizationType = .allCharacters
++                textField.autocorrectionType = .no
++            }
++            input.addTextField { textField in
++                textField.placeholder = "Нижний, например 0B6CF8"
++                textField.autocapitalizationType = .allCharacters
++                textField.autocorrectionType = .no
++            }
++            input.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++            input.addAction(UIAlertAction(title: "Готово", style: .default, handler: { [weak input] _ in
++                let parse: (String?) -> UInt32? = { text in
++                    let clean = (text ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "# \n"))
++                    guard clean.count == 6, let value = UInt32(clean, radix: 16) else {
++                        return nil
++                    }
++                    return value
++                }
++                guard let first = parse(input?.textFields?.first?.text), let second = parse(input?.textFields?.last?.text) else {
++                    return
++                }
++                var card = current()
++                card.first = first
++                card.second = second
++                save(card)
++            }))
++            rootViewController?.present(input, animated: true, completion: nil)
++        }))
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        rootViewController.present(alert, animated: true, completion: nil)
++    }, choosePattern: {
++        guard let rootViewController = rootViewControllerImpl?() else {
++            return
++        }
++        let alert = UIAlertController(title: "Узор", message: "Выбери узор на карточке.", preferredStyle: .alert)
++        for (index, name) in modCardPatterns.enumerated() {
++            alert.addAction(UIAlertAction(title: name, style: .default, handler: { _ in
++                var card = current()
++                card.pattern = Int32(index)
++                save(card)
++            }))
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        rootViewController.present(alert, animated: true, completion: nil)
++    }, toggleGifts: { value in
++        var card = current()
++        card.gifts = value
++        save(card)
++    }, reset: {
++        save(nil)
++    })
++
++    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, revision.get())
++    |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Карточка баланса"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: modCardEntries(accountPeerId: context.account.peerId), style: .blocks, animateChanges: false)
++
++        return (controllerState, (listState, arguments))
++    }
++
++    let controller = ItemListController(context: context, state: signal)
++    rootViewControllerImpl = { [weak controller] in
++        return controller?.view.window?.rootViewController
++    }
++    return controller
++}
+diff --git a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift
+index bd2d775a..5fd4b341 100644
+--- a/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
++++ b/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift	
+@@ -57,9 +57,10 @@ private final class PrivacyAndSecurityControllerArguments {
+     let openGhostMode: () -> Void
+     let openModExtras: () -> Void
+     let openModBadges: () -> Void
++    let openModCard: () -> Void
+     let openModCatalog: () -> Void
+     
+-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, toggleAvatarGifts: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModBadges: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
++    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openLocalBalance: @escaping () -> Void, openCustomPhoneNumber: @escaping () -> Void, toggleHidePhoneNumber: @escaping (Bool) -> Void, toggleLocalPremium: @escaping (Bool) -> Void, toggleAvatarGifts: @escaping (Bool) -> Void, openGhostMode: @escaping () -> Void, openModExtras: @escaping () -> Void, openModBadges: @escaping () -> Void, openModCard: @escaping () -> Void, openModCatalog: @escaping () -> Void) {
+         self.account = account
+         self.openBlockedUsers = openBlockedUsers
+         self.openLastSeenPrivacy = openLastSeenPrivacy
+@@ -92,6 +93,7 @@ private final class PrivacyAndSecurityControllerArguments {
+         self.openGhostMode = openGhostMode
+         self.openModExtras = openModExtras
+         self.openModBadges = openModBadges
++        self.openModCard = openModCard
+         self.openModCatalog = openModCatalog
+     }
+ }
+@@ -130,6 +132,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     case ghostMode(String)
+     case modExtras(String)
+     case modBadges(String)
++    case modCard(String)
+     case modCatalog(String)
+     case customPhoneNumber(String, String)
+     case privacyHeader(PresentationTheme, String)
+@@ -168,7 +171,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var section: ItemListSectionId {
+         switch self {
+-        case .modCatalog, .modExtras, .modBadges, .ghostMode, .localPremium, .avatarGifts, .localBalance, .customPhoneNumber, .hidePhoneNumber:
++        case .modCatalog, .modExtras, .modBadges, .modCard, .ghostMode, .localPremium, .avatarGifts, .localBalance, .customPhoneNumber, .hidePhoneNumber:
+             return PrivacyAndSecuritySection.localBalance.rawValue
+         case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+             return PrivacyAndSecuritySection.general.rawValue
+@@ -189,6 +192,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+     
+     var stableId: Int32 {
+         switch self {
++            case .modCard:
++                return -9
+             case .modBadges:
+                 return -8
+             case .avatarGifts:
+@@ -296,6 +301,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 } else {
+                     return false
+                 }
++            case let .modCard(text):
++                if case .modCard(text) = rhs {
++                    return true
++                } else {
++                    return false
++                }
+             case let .ghostMode(text):
+                 if case .ghostMode(text) = rhs {
+                     return true
+@@ -560,6 +571,10 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openModBadges()
+                 })
++            case let .modCard(text):
++                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
++                    arguments.openModCard()
++                })
+             case let .ghostMode(text):
+                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                     arguments.openGhostMode()
+@@ -810,6 +825,7 @@ private func privacyAndSecurityControllerEntries(
+     entries.append(.modCatalog("Каталог подарков"))
+     entries.append(.modExtras("Функции мода"))
+     entries.append(.modBadges("Галочки"))
++    entries.append(.modCard("Карточка баланса"))
+     entries.append(.ghostMode("Режим призрака"))
+     entries.append(.localPremium("Локальный Premium", accountPeer.flatMap({ ModSettings.hasLocalPremium(peerId: $0.id) }) ?? false))
+     
+@@ -1738,6 +1754,8 @@ public func privacyAndSecurityController(
+         pushControllerImpl?(modExtrasController(context: context), true)
+     }, openModBadges: {
+         pushControllerImpl?(modBadgesController(context: context), true)
++    }, openModCard: {
++        pushControllerImpl?(modCardController(context: context), true)
+     }, openModCatalog: {
+         if let controller = context.sharedContext.makeModGiftCatalogScreen(context: context) {
+             pushControllerImpl?(controller, true)
+diff --git a/submodules/TelegramCore/Sources/ModAppearance.swift b/submodules/TelegramCore/Sources/ModAppearance.swift
+index 3408301e..44c5a4ed 100644
+--- a/submodules/TelegramCore/Sources/ModAppearance.swift
++++ b/submodules/TelegramCore/Sources/ModAppearance.swift
+@@ -74,6 +74,24 @@ private struct ModPublicLook: Codable, Equatable {
+     var badge: ModBadge?
+     // The local Gram balance of the account, in nanograms, so that other users of the mod can see it.
+     var gram: Int64?
++    // How the card of the balance looks.
++    var card: ModCardStyle?
++}
++
++/// How the card with a user's Gram balance looks: the two colours of the gradient (as 0xRRGGBB), the pattern on it
++/// and whether the pinned collectible gifts of the profile stand on it. Users of the mod see it on each other.
++public struct ModCardStyle: Codable, Equatable {
++    public var first: UInt32
++    public var second: UInt32
++    public var pattern: Int32
++    public var gifts: Bool
++
++    public init(first: UInt32, second: UInt32, pattern: Int32, gifts: Bool) {
++        self.first = first
++        self.second = second
++        self.pattern = pattern
++        self.gifts = gifts
++    }
+ }
+ 
+ // The marks that stand next to a name: the blue check after it and an icon of a verifying organisation before it.
+@@ -107,9 +125,10 @@ private struct ModAppearanceState: Codable, Equatable {
+     var badge: ModBadge?
+     // Only for another user of the mod: the Gram balance they show.
+     var gram: Int64?
++    var card: ModCardStyle?
+ 
+     var isEmpty: Bool {
+-        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil && self.gram == nil
++        return self.status == nil && self.colors == nil && self.premium != true && (self.usernames ?? []).isEmpty && self.music == nil && self.rating == nil && self.badge == nil && self.gram == nil && self.card == nil
+     }
+ }
+ 
+@@ -350,6 +369,27 @@ final class ModAppearance {
+         return self.load(key: self.sharedKey(peerId: peerId))?.rating
+     }
+ 
++    static func card(peerId: PeerId) -> ModCardStyle? {
++        self.lock.lock()
++        defer {
++            self.lock.unlock()
++        }
++        if let card = self.state(peerId: peerId)?.card {
++            return card
++        }
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        return self.load(key: self.sharedKey(peerId: peerId))?.card
++    }
++
++    static func setCard(transaction: Transaction, peerId: PeerId, card: ModCardStyle?) {
++        self.change(transaction: transaction, peerId: peerId, { state, user in
++            state.card = card
++            return user
++        })
++    }
++
+     static func setRating(transaction: Transaction, peerId: PeerId, rating: Int32?) {
+         self.change(transaction: transaction, peerId: peerId, { state, user in
+             state.rating = rating
+@@ -379,7 +419,7 @@ final class ModAppearance {
+         let state = self.state(peerId: peerId)
+         self.lock.unlock()
+ 
+-        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge, gram: ModAppearance.ownGram(peerId: peerId))
++        var look = ModPublicLook(premium: nil, status: state?.status, colors: state?.colors, usernames: state?.usernames, music: state?.music, rating: state?.rating, badge: state?.badge, gram: ModAppearance.ownGram(peerId: peerId), card: state?.card)
+         if ModSettings.hasLocalPremium(peerId: peerId) {
+             look.premium = true
+         }
+@@ -405,7 +445,7 @@ final class ModAppearance {
+         self.lock.lock()
+         let key = self.sharedKey(peerId: peerId)
+         var state = self.load(key: key) ?? ModAppearanceState()
+-        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge && state.gram == look.gram {
++        if state.premium == look.premium && state.status == look.status && state.colors == look.colors && state.usernames == look.usernames && state.music == look.music && state.rating == look.rating && state.badge == look.badge && state.gram == look.gram && state.card == look.card {
+             self.lock.unlock()
+             return
+         }
+@@ -436,6 +476,7 @@ final class ModAppearance {
+         state.rating = look.rating
+         state.badge = look.badge
+         state.gram = look.gram
++        state.card = look.card
+         self.store(state, key: key)
+         self.lock.unlock()
+         self.invalidateBadge(peerId: peerId)
+@@ -660,4 +701,21 @@ public extension ModSettings {
+             UserDefaults.standard.removeObject(forKey: self.cardDarkKey(peerId))
+         }
+     }
++
++    /// How the card of a user's balance looks: the account's own choice or another user of the mod's.
++    static func profileCard(peerId: EnginePeer.Id) -> ModCardStyle? {
++        guard ModLicense.shared.isActive else {
++            return nil
++        }
++        return ModAppearance.card(peerId: peerId)
++    }
++
++    /// Chooses how the account's own balance card looks; nil takes the choice away.
++    static func setOwnCard(account: Account, card: ModCardStyle?) -> Signal<Never, NoError> {
++        let peerId = account.peerId
++        return account.postbox.transaction { transaction -> Void in
++            ModAppearance.setCard(transaction: transaction, peerId: peerId, card: card)
++        }
++        |> ignoreValues
++    }
+ }
+diff --git a/submodules/TelegramCore/Sources/ModLicense.swift b/submodules/TelegramCore/Sources/ModLicense.swift
+index 2a1c2bdd..0447b44e 100644
+--- a/submodules/TelegramCore/Sources/ModLicense.swift
++++ b/submodules/TelegramCore/Sources/ModLicense.swift
+@@ -236,6 +236,12 @@ public final class ModLicense {
+ 
+     private let lock = NSLock()
+     private var stored: Stored
++    // `status` is asked all the time, for every name drawn on the screen, and checking a signature is slow, so the
++    // last texts that were checked are remembered together with what came out of them. Used with the lock held.
++    private var checkedKeyText: String?
++    private var checkedKey: Key?
++    private var checkedListText: String?
++    private var checkedList: RevocationList?
+ 
+     private init() {
+         if let stored = ModLicense.load() {
+@@ -265,7 +271,7 @@ public final class ModLicense {
+         guard let text = self.stored.key else {
+             return .missing
+         }
+-        guard let key = ModLicense.parseKey(text) else {
++        guard let key = self.rememberedKey(text) else {
+             return .invalid
+         }
+         let now = self.currentTime()
+@@ -372,12 +378,34 @@ public final class ModLicense {
+         return now
+     }
+ 
++    // Called with the lock held.
++    private func rememberedKey(_ text: String) -> Key? {
++        if self.checkedKeyText == text {
++            return self.checkedKey
++        }
++        let key = ModLicense.parseKey(text)
++        self.checkedKeyText = text
++        self.checkedKey = key
++        return key
++    }
++
++    // Called with the lock held.
++    private func rememberedList(_ text: String) -> RevocationList? {
++        if self.checkedListText == text {
++            return self.checkedList
++        }
++        let list = ModLicense.parseList(text)
++        self.checkedListText = text
++        self.checkedList = list
++        return list
++    }
++
+     // Called with the lock held.
+     private func check(_ key: Key, now: Int64) -> ModLicenseStatus {
+         if key.deviceId != 0 && key.deviceId != self.stored.deviceId {
+             return .otherDevice
+         }
+-        if let list = self.stored.revocationList.flatMap(ModLicense.parseList), list.ids.contains(key.id) {
++        if let listText = self.stored.revocationList, let list = self.rememberedList(listText), list.ids.contains(key.id) {
+             return .revoked
+         }
+         if key.expiry != 0 && now >= key.expiry {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift
+index d555c187..abb42463 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/ModBalanceCard.swift
+@@ -1,6 +1,10 @@
+ import Foundation
+ import UIKit
+ import Display
++import TelegramCore
++import AccountContext
++import TextFormat
++import EmojiTextAttachmentView
+ 
+ // The card that opens from the balance capsule of a profile: the Gram the user has, on a card like the one of the
+ // newest Telegram, with a button that sends Gram to them. The card is blue, or dark with a pattern.
+@@ -40,11 +44,54 @@ private func modDollarText(_ nanograms: Int64) -> String {
+     return "$\(wholeText),\(String(format: "%02lld", cents % 100))"
+ }
+ 
++// The tile of the pattern on the card: the sign, over and over, in the colour of the card made lighter.
++private func modCardPatternImage(pattern: Int32, size: CGSize) -> UIImage? {
++    let signs: [Int32: String] = [1: "✦", 2: "●", 3: "◆", 4: "♥", 6: "💎"]
++    let renderer = UIGraphicsImageRenderer(size: size)
++    return renderer.image { context in
++        let color = UIColor(white: 1.0, alpha: 0.13)
++        if pattern == 5 {
++            color.setFill()
++            var x: CGFloat = -size.height
++            while x < size.width {
++                let path = UIBezierPath()
++                path.move(to: CGPoint(x: x, y: size.height))
++                path.addLine(to: CGPoint(x: x + 5.0, y: size.height))
++                path.addLine(to: CGPoint(x: x + 5.0 + size.height, y: 0.0))
++                path.addLine(to: CGPoint(x: x + size.height, y: 0.0))
++                path.close()
++                path.fill()
++                x += 24.0
++            }
++        } else if let sign = signs[pattern] {
++            let font = UIFont.systemFont(ofSize: pattern == 6 ? 15.0 : 13.0)
++            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
++            var row = 0
++            var y: CGFloat = 6.0
++            while y < size.height {
++                var x: CGFloat = row % 2 == 0 ? 8.0 : 30.0
++                while x < size.width {
++                    (sign as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
++                    x += 44.0
++                }
++                y += 30.0
++                row += 1
++            }
++        }
++    }
++}
++
+ final class ModBalanceCardController: UIViewController {
++    private let context: AccountContext
+     private let name: String
+     private let nanograms: Int64
+-    private let dark: Bool
++    private let style: ModCardStyle
++    private let giftFiles: [TelegramMediaFile]
++    private let buttonTitle: String
+     private let send: () -> Void
++    private var giftLayers: [InlineStickerItemLayer] = []
++    private let patternView = UIImageView()
++    private let clipView = UIView()
+ 
+     private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+     private let titleLabel = UILabel()
+@@ -57,10 +104,13 @@ final class ModBalanceCardController: UIViewController {
+     private let codeIcon = UIImageView()
+     private let sendButton = UIButton(type: .custom)
+ 
+-    init(name: String, nanograms: Int64, dark: Bool, send: @escaping () -> Void) {
++    init(context: AccountContext, name: String, nanograms: Int64, style: ModCardStyle, giftFiles: [TelegramMediaFile], buttonTitle: String, send: @escaping () -> Void) {
++        self.context = context
+         self.name = name
+         self.nanograms = nanograms
+-        self.dark = dark
++        self.style = style
++        self.giftFiles = giftFiles
++        self.buttonTitle = buttonTitle
+         self.send = send
+         super.init(nibName: nil, bundle: nil)
+         self.modalPresentationStyle = .overFullScreen
+@@ -87,26 +137,46 @@ final class ModBalanceCardController: UIViewController {
+         self.titleLabel.numberOfLines = 0
+         self.view.addSubview(self.titleLabel)
+ 
+-        self.cardView.layer.cornerRadius = 22.0
+-        self.cardView.clipsToBounds = true
+-        if self.dark {
+-            self.gradientLayer.colors = [UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1.0).cgColor, UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0).cgColor]
+-        } else {
+-            self.gradientLayer.colors = [UIColor(red: 0.20, green: 0.62, blue: 1.0, alpha: 1.0).cgColor, UIColor(red: 0.04, green: 0.42, blue: 0.97, alpha: 1.0).cgColor]
+-        }
++        self.clipView.layer.cornerRadius = 22.0
++        self.clipView.clipsToBounds = true
++        self.gradientLayer.colors = [UIColor(rgb: self.style.first).cgColor, UIColor(rgb: self.style.second).cgColor]
+         self.gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
+         self.gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+-        self.cardView.layer.addSublayer(self.gradientLayer)
++        self.clipView.layer.addSublayer(self.gradientLayer)
++        self.clipView.addSubview(self.patternView)
++        self.cardView.addSubview(self.clipView)
+         self.view.addSubview(self.cardView)
+ 
++        for file in self.giftFiles.prefix(3) {
++            let emoji = ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: file.fileId.id, file: file)
++            let layer = InlineStickerItemLayer(
++                context: .account(self.context),
++                userLocation: .other,
++                attemptSynchronousLoad: false,
++                emoji: emoji,
++                file: file,
++                cache: self.context.animationCache,
++                renderer: self.context.animationRenderer,
++                unique: true,
++                placeholderColor: UIColor.white.withAlphaComponent(0.2),
++                pointSize: CGSize(width: 180.0, height: 180.0),
++                loopCount: 1
++            )
++            layer.isVisibleForAnimations = true
++            self.giftLayers.append(layer)
++        }
++
+         let amountString = NSMutableAttributedString()
+         amountString.append(NSAttributedString(string: "💎 ", attributes: [.font: UIFont.systemFont(ofSize: 30.0)]))
+         amountString.append(NSAttributedString(string: amountText, attributes: [.font: UIFont.systemFont(ofSize: 34.0, weight: .heavy), .foregroundColor: UIColor.white]))
+-        amountString.append(NSAttributedString(string: " GRAM", attributes: [.font: UIFont.systemFont(ofSize: 34.0, weight: .heavy), .foregroundColor: self.dark ? UIColor(white: 1.0, alpha: 0.6) : UIColor(red: 0.62, green: 0.9, blue: 1.0, alpha: 1.0)]))
++        amountString.append(NSAttributedString(string: " GRAM", attributes: [.font: UIFont.systemFont(ofSize: 34.0, weight: .heavy), .foregroundColor: UIColor(white: 1.0, alpha: 0.65)]))
+         self.amountLabel.attributedText = amountString
+         self.amountLabel.adjustsFontSizeToFitWidth = true
+         self.amountLabel.minimumScaleFactor = 0.5
+         self.cardView.addSubview(self.amountLabel)
++        for layer in self.giftLayers {
++            self.cardView.layer.addSublayer(layer)
++        }
+ 
+         self.dollarLabel.text = modDollarText(self.nanograms)
+         self.dollarLabel.font = UIFont.systemFont(ofSize: 19.0, weight: .semibold)
+@@ -126,10 +196,10 @@ final class ModBalanceCardController: UIViewController {
+         self.codeIcon.contentMode = .scaleAspectFit
+         self.codeView.addSubview(self.codeIcon)
+ 
+-        self.sendButton.setTitle("Отправить деньги", for: .normal)
++        self.sendButton.setTitle(self.buttonTitle, for: .normal)
+         self.sendButton.titleLabel?.font = UIFont.systemFont(ofSize: 20.0, weight: .semibold)
+         self.sendButton.setTitleColor(.white, for: .normal)
+-        self.sendButton.backgroundColor = self.dark ? UIColor(white: 0.12, alpha: 1.0) : UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 1.0)
++        self.sendButton.backgroundColor = UIColor(rgb: self.style.second)
+         self.sendButton.layer.cornerRadius = 28.0
+         self.sendButton.addTarget(self, action: #selector(self.sendPressed), for: .touchUpInside)
+         self.view.addSubview(self.sendButton)
+@@ -149,12 +219,33 @@ final class ModBalanceCardController: UIViewController {
+         let cardWidth = bounds.width - 44.0
+         let cardHeight = floor(cardWidth / 1.68)
+         self.cardView.frame = CGRect(x: 22.0, y: floor((bounds.height - cardHeight) / 2.0), width: cardWidth, height: cardHeight)
++        self.clipView.frame = self.cardView.bounds
+         self.gradientLayer.frame = self.cardView.bounds
++        self.patternView.frame = self.cardView.bounds
++        if self.patternView.image == nil || self.patternView.image?.size != self.cardView.bounds.size {
++            self.patternView.image = modCardPatternImage(pattern: self.style.pattern, size: self.cardView.bounds.size)
++        }
++
++        let hasGifts = !self.giftLayers.isEmpty
++        for (index, layer) in self.giftLayers.enumerated() {
++            let side: CGFloat = index == 0 ? 112.0 : 88.0
++            let centerX: CGFloat
++            switch index {
++            case 0:
++                centerX = cardWidth * 0.5
++            case 1:
++                centerX = cardWidth * 0.5 - 118.0
++            default:
++                centerX = cardWidth * 0.5 + 118.0
++            }
++            let top: CGFloat = index == 0 ? -34.0 : -8.0
++            layer.frame = CGRect(x: centerX - side / 2.0, y: top, width: side, height: side)
++        }
+ 
+-        self.amountLabel.frame = CGRect(x: 22.0, y: floor(cardHeight * 0.40), width: cardWidth - 120.0, height: 44.0)
++        self.amountLabel.frame = CGRect(x: 22.0, y: floor(cardHeight * (hasGifts ? 0.52 : 0.40)), width: cardWidth - 120.0, height: 44.0)
+         self.dollarLabel.frame = CGRect(x: 24.0, y: self.amountLabel.frame.maxY + 2.0, width: cardWidth - 120.0, height: 24.0)
+         self.nameLabel.frame = CGRect(x: 24.0, y: cardHeight - 52.0, width: cardWidth - 140.0, height: 26.0)
+-        self.codeView.frame = CGRect(x: cardWidth - 92.0, y: floor(cardHeight * 0.42), width: 54.0, height: 42.0)
++        self.codeView.frame = CGRect(x: cardWidth - 92.0, y: floor(cardHeight * (hasGifts ? 0.54 : 0.42)), width: 54.0, height: 42.0)
+         self.codeIcon.frame = self.codeView.bounds.insetBy(dx: 11.0, dy: 8.0)
+ 
+         self.sendButton.frame = CGRect(x: 22.0, y: bounds.height - max(safe.bottom, 16.0) - 62.0, width: bounds.width - 44.0, height: 56.0)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index e92e74fd..83fb1e0e 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -2537,18 +2537,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
+             guard let self else {
+                 return
+             }
+-            if self.peerId != self.context.account.peerId {
+-                var name = ""
+-                if case let .user(user) = self.data?.peer {
+-                    name = user.firstName ?? user.username ?? ""
+-                }
+-                self.presentModBalanceCard(peerId: self.peerId, name: name)
+-                return
+-            }
+-            guard let tonContext = self.context.tonContext else {
+-                return
++            var name = ""
++            if case let .user(user) = self.data?.peer {
++                name = user.firstName ?? user.username ?? ""
+             }
+-            self.controller?.push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
++            self.presentModBalanceCard(peerId: self.peerId, name: name)
+         }
+ 
+         if peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudUser {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+index 06853570..57b9c2ec 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+@@ -1414,15 +1414,65 @@ extension PeerInfoScreenNode {
+         return top
+     }
+     
+-    // Opens the card with the Gram of a user, like the newest Telegram has. A button sends Gram to them.
++    // Opens the card with the Gram of a user, like the newest Telegram has. A button sends Gram to them, and on the
++    // account's own profile it opens the history.
+     func presentModBalanceCard(peerId: EnginePeer.Id, name: String) {
+-        guard let nanograms = ModSettings.shownBalance(peerId: peerId), let top = self.modTopViewController() else {
++        guard let top = self.modTopViewController() else {
++            return
++        }
++        let isOwn = peerId == self.context.account.peerId
++        let nanograms: Int64
++        if isOwn {
++            nanograms = self.context.tonContext?.currentState?.balance.value ?? 0
++        } else if let value = ModSettings.shownBalance(peerId: peerId) {
++            nanograms = value
++        } else {
+             return
+         }
+-        let card = ModBalanceCardController(name: name, nanograms: nanograms, dark: ModSettings.isBalanceCardDark(peerId: peerId), send: { [weak self] in
+-            self?.presentModSendBalance(peerId: peerId, name: name)
+-        })
+-        top.present(card, animated: true, completion: nil)
++        let dark = ModSettings.isBalanceCardDark(peerId: peerId)
++        let style = ModSettings.profileCard(peerId: peerId) ?? (dark ? ModCardStyle(first: 0x2C2C2E, second: 0x0B0B0C, pattern: 1, gifts: true) : ModCardStyle(first: 0x3AA0FF, second: 0x0B6CF8, pattern: 1, gifts: false))
++        let context = self.context
++        let open: ([TelegramMediaFile]) -> Void = { [weak top] files in
++            let card = ModBalanceCardController(context: context, name: name, nanograms: nanograms, style: style, giftFiles: files, buttonTitle: isOwn ? "История операций" : "Отправить деньги", send: { [weak self] in
++                guard let self else {
++                    return
++                }
++                if isOwn {
++                    if let tonContext = self.context.tonContext {
++                        self.controller?.push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
++                    }
++                } else {
++                    self.presentModSendBalance(peerId: peerId, name: name)
++                }
++            })
++            top?.present(card, animated: true, completion: nil)
++        }
++        if style.gifts, let giftsContext = self.data?.profileGiftsContext {
++            let _ = (giftsContext.state
++            |> take(1)
++            |> deliverOnMainQueue).startStandalone(next: { state in
++                var files: [TelegramMediaFile] = []
++                let pinned = state.gifts.filter { $0.pinnedToTop }
++                for gift in (pinned.isEmpty ? state.gifts : pinned) {
++                    switch gift.gift {
++                    case let .generic(generic):
++                        files.append(generic.file)
++                    case let .unique(unique):
++                        for attribute in unique.attributes {
++                            if case let .model(_, file, _, _) = attribute {
++                                files.append(file)
++                            }
++                        }
++                    }
++                    if files.count >= 3 {
++                        break
++                    }
++                }
++                open(files)
++            })
++        } else {
++            open([])
++        }
+     }
+     
+     // Sets the Gram shown on the capsule of a user's profile, only on this device.
