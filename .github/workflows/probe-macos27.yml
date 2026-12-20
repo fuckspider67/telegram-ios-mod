@@ -1,0 +1,23 @@
+name: Probe macOS 27
+
+# Checks that GitHub gives this account a macOS 27 machine, which the newest Telegram needs (Xcode 27.1).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Describe the machine
+        run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          xcodebuild -version
+          sysctl -n hw.ncpu hw.memsize
+          df -h /
